@@ -10,6 +10,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
@@ -88,20 +89,28 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val _state = MutableStateFlow(PlayerUiState())
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
 
+    private val _playbackErrorMessage = MutableStateFlow<String?>(null)
+    val playbackErrorMessage: StateFlow<String?> = _playbackErrorMessage.asStateFlow()
+
     private var positionJob: Job? = null
     private var sleepJob: Job? = null
     private var externalSubtitleUri: Uri? = null
+    private var errorRecoveryAttempts: Int = 0
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying) {
+                errorRecoveryAttempts = 0
+            }
             _state.update { it.copy(isPlaying = isPlaying) }
             if (isPlaying && !MediaPlaybackService.isMusicModeActive) {
                 val sid = runCatching { player.audioSessionId }.getOrDefault(0)
                 if (sid != 0) {
-                    runCatching {
+                    try {
                         MediaPlaybackService.audioDspEngine.release()
                         MediaPlaybackService.audioEffectsManager.attachToSession(sid)
                         applyAudioEffectsToEngine()
+                    } catch (_: Throwable) {
                     }
                 }
             }
@@ -110,7 +119,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         override fun onPlaybackStateChanged(playbackState: Int) {
             val buffering = playbackState == Player.STATE_BUFFERING
             if (playbackState == Player.STATE_ENDED && _state.value.sleepAtEndOfVideo) {
-                player.pause()
+                runCatching { player.pause() }
                 _state.update {
                     it.copy(
                         isBuffering = false,
@@ -121,27 +130,30 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 return
             }
+            val safeDuration = runCatching { player.duration.coerceAtLeast(0L) }.getOrDefault(0L)
             _state.update {
                 it.copy(
                     isBuffering = buffering,
-                    durationMs = player.duration.coerceAtLeast(0L)
+                    durationMs = if (safeDuration > 0L) safeDuration else it.durationMs
                 )
             }
         }
 
         override fun onAudioSessionIdChanged(audioSessionId: Int) {
             if (!MediaPlaybackService.isMusicModeActive && audioSessionId != 0) {
-                runCatching {
+                try {
                     MediaPlaybackService.audioDspEngine.release()
                     MediaPlaybackService.audioEffectsManager.attachToSession(audioSessionId)
                     applyAudioEffectsToEngine()
+                } catch (_: Throwable) {
                 }
             }
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            errorRecoveryAttempts = 0
             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && _state.value.sleepAtEndOfVideo) {
-                player.pause()
+                runCatching { player.pause() }
                 _state.update {
                     it.copy(
                         sleepAtEndOfVideo = false,
@@ -151,17 +163,19 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 return
             }
-            val idx = player.currentMediaItemIndex
+            val idx = runCatching { player.currentMediaItemIndex }.getOrDefault(0)
             val queue = _state.value.queue
             val video = queue.getOrNull(idx)
             val uri = mediaItem?.mediaId ?: video?.uriString ?: ""
+            val safeDuration = runCatching { player.duration.coerceAtLeast(video?.durationMs ?: 0L) }
+                .getOrDefault(video?.durationMs ?: 0L)
             _state.update {
                 it.copy(
                     currentIndex = idx.coerceAtLeast(0),
                     currentUri = uri,
                     currentVideo = video,
                     currentTitle = video?.title ?: mediaItem?.mediaMetadata?.title?.toString() ?: "Video",
-                    durationMs = player.duration.coerceAtLeast(video?.durationMs ?: 0L),
+                    durationMs = safeDuration,
                     abPointAMs = null,
                     abPointBMs = null
                 )
@@ -169,7 +183,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         override fun onTracksChanged(tracks: Tracks) {
-            refreshTrackLists(tracks)
+            try {
+                refreshTrackLists(tracks)
+            } catch (_: Throwable) {
+            }
         }
 
         override fun onRepeatModeChanged(repeatMode: Int) {
@@ -177,6 +194,65 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 val loopOne = repeatMode == Player.REPEAT_MODE_ONE
                 _state.update { it.copy(loopEnabled = loopOne) }
             }
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            if (MediaPlaybackService.isMusicModeActive) return
+            val isCodecError = error.errorCode in listOf(
+                PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+                PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
+                PlaybackException.ERROR_CODE_DECODING_FAILED,
+                PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+                PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+                PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
+                PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED
+            )
+            if (errorRecoveryAttempts < 2) {
+                errorRecoveryAttempts++
+                val resumePos = runCatching { player.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
+                if (isCodecError && _state.value.decoderMode != DecoderMode.SW) {
+                    applyDecoderParameters(DecoderMode.SW)
+                    _state.update { it.copy(decoderMode = DecoderMode.SW) }
+                    _playbackErrorMessage.value = "Switched to Software Decoder (SW) to recover playback"
+                } else {
+                    _playbackErrorMessage.value = "Recovering video playback…"
+                }
+                try {
+                    if (resumePos > 0L) player.seekTo(resumePos)
+                    player.prepare()
+                    player.play()
+                } catch (_: Throwable) {
+                    _playbackErrorMessage.value = "Playback error. Try switching decoder mode."
+                }
+            } else {
+                _state.update { it.copy(isPlaying = false, isBuffering = false) }
+                _playbackErrorMessage.value = error.localizedMessage?.takeIf { it.isNotBlank() }
+                    ?: "Unable to play this video format. Try SW decoder."
+            }
+        }
+    }
+
+    fun consumeErrorMessage() {
+        _playbackErrorMessage.value = null
+    }
+
+    private fun applyDecoderParameters(mode: DecoderMode) {
+        try {
+            val selector = player.trackSelector
+            if (selector is androidx.media3.exoplayer.trackselection.DefaultTrackSelector) {
+                selector.parameters = selector.buildUponParameters()
+                    .setForceHighestSupportedBitrate(mode == DecoderMode.HW_PLUS)
+                    .setTunnelingEnabled(mode == DecoderMode.HW)
+                    .setExceedVideoConstraintsIfNecessary(mode == DecoderMode.SW)
+                    .setExceedAudioConstraintsIfNecessary(mode == DecoderMode.SW)
+                    .build()
+            } else {
+                player.trackSelectionParameters = player.trackSelectionParameters
+                    .buildUpon()
+                    .setForceHighestSupportedBitrate(mode == DecoderMode.HW_PLUS)
+                    .build()
+            }
+        } catch (_: Throwable) {
         }
     }
 
@@ -446,19 +522,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val next = _state.value.decoderMode.next()
         _state.update { it.copy(decoderMode = next) }
         viewModelScope.launch { prefsRepo.setDecoderMode(next) }
-        val selector = player.trackSelector
-        if (selector is androidx.media3.exoplayer.trackselection.DefaultTrackSelector) {
-            selector.parameters = selector.buildUponParameters()
-                .setForceHighestSupportedBitrate(next == DecoderMode.HW_PLUS)
-                .setTunnelingEnabled(next == DecoderMode.HW)
-                .setExceedVideoConstraintsIfNecessary(next == DecoderMode.SW)
-                .build()
-        } else {
-            player.trackSelectionParameters = player.trackSelectionParameters
-                .buildUpon()
-                .setForceHighestSupportedBitrate(next == DecoderMode.HW_PLUS)
-                .build()
-        }
+        applyDecoderParameters(next)
         return next
     }
 
@@ -641,9 +705,17 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             viewModelScope.launch { prefsRepo.saveResumePosition(currentUri, pos) }
         }
         if (!_state.value.bgPlayEnabled && !_state.value.isAudioOnly) {
-            runCatching { player.pause() }
-            runCatching { MediaPlaybackService.audioEffectsManager.release() }
-            _state.update { it.copy(hasActiveSession = false) }
+            try {
+                player.pause()
+                player.stop()
+                player.clearMediaItems()
+            } catch (_: Throwable) {
+            }
+            try {
+                MediaPlaybackService.audioEffectsManager.release()
+            } catch (_: Throwable) {
+            }
+            _state.update { it.copy(hasActiveSession = false, isPlaying = false, isBuffering = false) }
         } else if (runCatching { player.isPlaying }.getOrDefault(false)) {
             _state.update { it.copy(hasActiveSession = true) }
         }
@@ -651,11 +723,21 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun stopAndClearSession() {
         val currentUri = _state.value.currentUri
+        val pos = runCatching { player.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
         if (currentUri.isNotBlank()) {
-            viewModelScope.launch { prefsRepo.saveResumePosition(currentUri, player.currentPosition) }
+            viewModelScope.launch { prefsRepo.saveResumePosition(currentUri, pos) }
         }
-        player.pause()
-        _state.update { it.copy(hasActiveSession = false, isPlaying = false) }
+        try {
+            player.pause()
+            player.stop()
+            player.clearMediaItems()
+        } catch (_: Throwable) {
+        }
+        try {
+            MediaPlaybackService.audioEffectsManager.release()
+        } catch (_: Throwable) {
+        }
+        _state.update { it.copy(hasActiveSession = false, isPlaying = false, isBuffering = false) }
         runCatching {
             val ctx = getApplication<Application>()
             ctx.stopService(Intent(ctx, MediaPlaybackService::class.java))
@@ -688,21 +770,30 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _state.update { it.copy(audioTracks = audio, subtitleTracks = subs) }
     }
 
+    /**
+     * Lightweight A-B repeat watcher only.
+     * Timeline scrubbing progress is isolated inside VideoPlayerScreen's scrubber composable
+     * so full-screen recompositions NEVER fire during normal playback.
+     */
     private fun startPositionPolling() {
         positionJob?.cancel()
         positionJob = viewModelScope.launch {
             while (isActive) {
-                if (player.isPlaying) {
-                    val pos = player.currentPosition.coerceAtLeast(0L)
-                    val dur = player.duration.coerceAtLeast(_state.value.durationMs)
-                    val s = _state.value
-                    // A-B Repeat check
-                    if (s.abPointAMs != null && s.abPointBMs != null && pos >= s.abPointBMs) {
-                        player.seekTo(s.abPointAMs)
+                val s = _state.value
+                val pointA = s.abPointAMs
+                val pointB = s.abPointBMs
+                if (pointA != null && pointB != null && !MediaPlaybackService.isMusicModeActive) {
+                    try {
+                        if (player.isPlaying) {
+                            val pos = player.currentPosition.coerceAtLeast(0L)
+                            if (pos >= pointB) {
+                                player.seekTo(pointA)
+                            }
+                        }
+                    } catch (_: Throwable) {
                     }
-                    _state.update { it.copy(positionMs = pos, durationMs = dur) }
                 }
-                delay(250L)
+                delay(500L)
             }
         }
     }
@@ -710,7 +801,16 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     override fun onCleared() {
         positionJob?.cancel()
         sleepJob?.cancel()
-        player.removeListener(playerListener)
+        try {
+            player.removeListener(playerListener)
+        } catch (_: Throwable) {
+        }
+        if (!MediaPlaybackService.keepPlayingInBackground && !MediaPlaybackService.isMusicModeActive) {
+            try {
+                MediaPlaybackService.releaseSharedPlayer()
+            } catch (_: Throwable) {
+            }
+        }
         super.onCleared()
     }
 }

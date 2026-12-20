@@ -252,6 +252,19 @@ fun VideoPlayerScreen(
         }
     }
 
+    // Show graceful error / SW fallback recovery messages without crashing
+    val errorToast by playerViewModel.playbackErrorMessage.collectAsStateWithLifecycle()
+    LaunchedEffect(errorToast) {
+        val msg = errorToast
+        if (!msg.isNullOrBlank()) {
+            onShowMessage(msg)
+            playerViewModel.consumeErrorMessage()
+        }
+    }
+
+    // Track last applied SubtitleView style key so AndroidView update never allocates Typeface/CaptionStyleCompat repeatedly
+    val lastSubtitleKeyRef = remember { arrayOfNulls<Any>(1) }
+
     // Cleanly detach PlayerView and release video AudioEffect when leaving player screen
     DisposableEffect(Unit) {
         onDispose {
@@ -260,7 +273,10 @@ fun VideoPlayerScreen(
                 playerViewRef = null
             }
             if (!latestBgPlay && !MediaPlaybackService.isMusicModeActive) {
-                runCatching { MediaPlaybackService.audioEffectsManager.release() }
+                try {
+                    MediaPlaybackService.audioEffectsManager.release()
+                } catch (_: Throwable) {
+                }
             }
         }
     }
@@ -459,62 +475,88 @@ fun VideoPlayerScreen(
                     if (pv.player !== playerViewModel.player) {
                         pv.player = playerViewModel.player
                     }
-                    // Apply live Text & Layout subtitle customization directly to ExoPlayer SubtitleView
-                    pv.subtitleView?.let { sv ->
-                        sv.setApplyEmbeddedStyles(false)
-                        sv.setApplyEmbeddedFontSizes(false)
-                        val scaledSize = (displaySettings.subtitleSizeSp * displaySettings.subtitleScalePercent / 100f).coerceIn(10f, 64f)
-                        sv.setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, scaledSize)
-                        sv.setBottomPaddingFraction((displaySettings.subtitleBottomMargin / 100f).coerceIn(0f, 0.5f))
+                    // Apply SubtitleView style ONLY when subtitle settings actually change (prevents GC/layout thrash during playback)
+                    val styleKey = listOf(
+                        displaySettings.subtitleSizeSp,
+                        displaySettings.subtitleScalePercent,
+                        displaySettings.subtitleBottomMargin,
+                        displaySettings.subtitleFont,
+                        displaySettings.subtitleBold,
+                        displaySettings.subtitleBgEnabled,
+                        displaySettings.subtitleBgColorHex,
+                        displaySettings.subtitleLayoutBgEnabled,
+                        displaySettings.subtitleLayoutBgColorHex,
+                        displaySettings.subtitleBorderEnabled,
+                        displaySettings.subtitleImproveStroke,
+                        displaySettings.subtitleShadow,
+                        displaySettings.subtitleBorderOpacityPercent,
+                        displaySettings.subtitleBorderColorHex,
+                        displaySettings.subtitleTextColorHex,
+                        displaySettings.subtitleAlignment
+                    )
+                    if (lastSubtitleKeyRef[0] != styleKey) {
+                        lastSubtitleKeyRef[0] = styleKey
+                        runCatching {
+                            pv.subtitleView?.let { sv ->
+                                sv.setApplyEmbeddedStyles(false)
+                                sv.setApplyEmbeddedFontSizes(false)
+                                val scaledSize = (displaySettings.subtitleSizeSp * displaySettings.subtitleScalePercent / 100f).coerceIn(10f, 64f)
+                                sv.setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, scaledSize)
+                                sv.setBottomPaddingFraction((displaySettings.subtitleBottomMargin / 100f).coerceIn(0f, 0.5f))
 
-                        val baseTypeface = when (displaySettings.subtitleFont) {
-                            "Sans Serif" -> Typeface.SANS_SERIF
-                            "Serif" -> Typeface.SERIF
-                            "Monospace" -> Typeface.MONOSPACE
-                            else -> Typeface.DEFAULT
-                        }
-                        val styledTypeface = if (displaySettings.subtitleBold) {
-                            Typeface.create(baseTypeface, Typeface.BOLD)
-                        } else {
-                            Typeface.create(baseTypeface, Typeface.NORMAL)
-                        }
-                        val bgColor = when {
-                            displaySettings.subtitleBgEnabled -> displaySettings.subtitleBgColorHex.toInt()
-                            displaySettings.subtitleLayoutBgEnabled -> displaySettings.subtitleLayoutBgColorHex.toInt()
-                            else -> AndroidColor.TRANSPARENT
-                        }
-                        val edgeType = when {
-                            displaySettings.subtitleBorderEnabled && displaySettings.subtitleImproveStroke -> CaptionStyleCompat.EDGE_TYPE_OUTLINE
-                            displaySettings.subtitleBorderEnabled -> CaptionStyleCompat.EDGE_TYPE_OUTLINE
-                            displaySettings.subtitleShadow -> CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW
-                            else -> CaptionStyleCompat.EDGE_TYPE_NONE
-                        }
-                        val borderAlpha = (displaySettings.subtitleBorderOpacityPercent * 255 / 100).coerceIn(0, 255)
-                        val rawBorder = displaySettings.subtitleBorderColorHex.toInt()
-                        val edgeColor = AndroidColor.argb(
-                            borderAlpha,
-                            AndroidColor.red(rawBorder),
-                            AndroidColor.green(rawBorder),
-                            AndroidColor.blue(rawBorder)
-                        )
-                        sv.setStyle(
-                            CaptionStyleCompat(
-                                displaySettings.subtitleTextColorHex.toInt(),
-                                bgColor,
-                                AndroidColor.TRANSPARENT,
-                                edgeType,
-                                edgeColor,
-                                styledTypeface
-                            )
-                        )
-                        val lp = sv.layoutParams as? FrameLayout.LayoutParams
-                        if (lp != null) {
-                            lp.gravity = when (displaySettings.subtitleAlignment) {
-                                "Left" -> Gravity.START or Gravity.BOTTOM
-                                "Right" -> Gravity.END or Gravity.BOTTOM
-                                else -> Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM
+                                val baseTypeface = when (displaySettings.subtitleFont) {
+                                    "Sans Serif" -> Typeface.SANS_SERIF
+                                    "Serif" -> Typeface.SERIF
+                                    "Monospace" -> Typeface.MONOSPACE
+                                    else -> Typeface.DEFAULT
+                                }
+                                val styledTypeface = if (displaySettings.subtitleBold) {
+                                    Typeface.create(baseTypeface, Typeface.BOLD)
+                                } else {
+                                    Typeface.create(baseTypeface, Typeface.NORMAL)
+                                }
+                                val bgColor = when {
+                                    displaySettings.subtitleBgEnabled -> displaySettings.subtitleBgColorHex.toInt()
+                                    displaySettings.subtitleLayoutBgEnabled -> displaySettings.subtitleLayoutBgColorHex.toInt()
+                                    else -> AndroidColor.TRANSPARENT
+                                }
+                                val edgeType = when {
+                                    displaySettings.subtitleBorderEnabled && displaySettings.subtitleImproveStroke -> CaptionStyleCompat.EDGE_TYPE_OUTLINE
+                                    displaySettings.subtitleBorderEnabled -> CaptionStyleCompat.EDGE_TYPE_OUTLINE
+                                    displaySettings.subtitleShadow -> CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW
+                                    else -> CaptionStyleCompat.EDGE_TYPE_NONE
+                                }
+                                val borderAlpha = (displaySettings.subtitleBorderOpacityPercent * 255 / 100).coerceIn(0, 255)
+                                val rawBorder = displaySettings.subtitleBorderColorHex.toInt()
+                                val edgeColor = AndroidColor.argb(
+                                    borderAlpha,
+                                    AndroidColor.red(rawBorder),
+                                    AndroidColor.green(rawBorder),
+                                    AndroidColor.blue(rawBorder)
+                                )
+                                sv.setStyle(
+                                    CaptionStyleCompat(
+                                        displaySettings.subtitleTextColorHex.toInt(),
+                                        bgColor,
+                                        AndroidColor.TRANSPARENT,
+                                        edgeType,
+                                        edgeColor,
+                                        styledTypeface
+                                    )
+                                )
+                                val lp = sv.layoutParams as? FrameLayout.LayoutParams
+                                if (lp != null) {
+                                    val targetGravity = when (displaySettings.subtitleAlignment) {
+                                        "Left" -> Gravity.START or Gravity.BOTTOM
+                                        "Right" -> Gravity.END or Gravity.BOTTOM
+                                        else -> Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM
+                                    }
+                                    if (lp.gravity != targetGravity) {
+                                        lp.gravity = targetGravity
+                                        sv.layoutParams = lp
+                                    }
+                                }
                             }
-                            sv.layoutParams = lp
                         }
                     }
                 },
@@ -1243,51 +1285,26 @@ fun VideoPlayerScreen(
                 exit = fadeOut(),
                 modifier = Modifier.align(Alignment.BottomCenter)
             ) {
-                val duration = uiState.durationMs.coerceAtLeast(1L)
-                val displayPos = if (isScrubbing) scrubPositionMs else uiState.positionMs.coerceIn(0L, duration)
-                val remainingMs = (duration - displayPos).coerceAtLeast(0L)
-
                 val timelineRow: @Composable () -> Unit = {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = FormatUtils.formatDuration(displayPos),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = primaryCtrlColor,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Slider(
-                            value = displayPos.toFloat(),
-                            onValueChange = {
-                                isScrubbing = true
-                                scrubPositionMs = it.toLong()
-                                lastInteractionMs = System.currentTimeMillis()
-                            },
-                            onValueChangeFinished = {
-                                playerViewModel.seekTo(scrubPositionMs)
-                                isScrubbing = false
-                            },
-                            valueRange = 0f..duration.toFloat(),
-                            colors = SliderDefaults.colors(
-                                thumbColor = if (displaySettings.progressBarStyle == "Flat") Color.Transparent else progressColor,
-                                activeTrackColor = progressColor,
-                                inactiveTrackColor = primaryCtrlColor.copy(alpha = 0.28f)
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(28.dp)
-                                .padding(horizontal = 8.dp)
-                                .testTag("player_seek_slider")
-                        )
-                        Text(
-                            text = if (displaySettings.showRemainingTime) "-${FormatUtils.formatDuration(remainingMs)}"
-                            else FormatUtils.formatDuration(uiState.durationMs),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = primaryCtrlColor.copy(alpha = 0.85f)
-                        )
-                    }
+                    IsolatedTimelineScrubber(
+                        player = playerViewModel.player,
+                        fallbackDurationMs = uiState.durationMs,
+                        primaryCtrlColor = primaryCtrlColor,
+                        progressColor = progressColor,
+                        isFlatStyle = displaySettings.progressBarStyle == "Flat",
+                        showRemainingTime = displaySettings.showRemainingTime,
+                        isScrubbing = isScrubbing,
+                        scrubPositionMs = scrubPositionMs,
+                        onScrubChange = { pos ->
+                            isScrubbing = true
+                            scrubPositionMs = pos
+                            lastInteractionMs = System.currentTimeMillis()
+                        },
+                        onScrubFinish = {
+                            playerViewModel.seekTo(scrubPositionMs)
+                            isScrubbing = false
+                        }
+                    )
                 }
 
                 val buttonsRow: @Composable () -> Unit = {
@@ -1835,4 +1852,82 @@ private fun MxVerticalGesturePill(
     }
 }
 
+/**
+ * Isolated playback scrubber that polls ExoPlayer position every 500ms ONLY while
+ * this composable is in composition (i.e. controls are visible). Eliminates root-level
+ * recomposition storms and keeps RAM completely flat during long playback.
+ */
+@Composable
+private fun IsolatedTimelineScrubber(
+    player: androidx.media3.exoplayer.ExoPlayer,
+    fallbackDurationMs: Long,
+    primaryCtrlColor: Color,
+    progressColor: Color,
+    isFlatStyle: Boolean,
+    showRemainingTime: Boolean,
+    isScrubbing: Boolean,
+    scrubPositionMs: Long,
+    onScrubChange: (Long) -> Unit,
+    onScrubFinish: () -> Unit
+) {
+    var positionMs by remember(player) {
+        mutableLongStateOf(runCatching { player.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L))
+    }
+    var durationMs by remember(player, fallbackDurationMs) {
+        mutableLongStateOf(
+            runCatching { player.duration.coerceAtLeast(0L) }
+                .getOrDefault(0L)
+                .takeIf { it > 0L } ?: fallbackDurationMs.coerceAtLeast(1L)
+        )
+    }
 
+    LaunchedEffect(player) {
+        while (true) {
+            runCatching {
+                val p = player.currentPosition.coerceAtLeast(0L)
+                val d = player.duration.coerceAtLeast(0L)
+                positionMs = p
+                if (d > 0L) durationMs = d
+            }
+            delay(500L)
+        }
+    }
+
+    val safeDuration = durationMs.coerceAtLeast(1L)
+    val displayPos = if (isScrubbing) scrubPositionMs.coerceIn(0L, safeDuration) else positionMs.coerceIn(0L, safeDuration)
+    val remainingMs = (safeDuration - displayPos).coerceAtLeast(0L)
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = FormatUtils.formatDuration(displayPos),
+            style = MaterialTheme.typography.labelSmall,
+            color = primaryCtrlColor,
+            fontWeight = FontWeight.Medium
+        )
+        Slider(
+            value = displayPos.toFloat(),
+            onValueChange = { onScrubChange(it.toLong()) },
+            onValueChangeFinished = onScrubFinish,
+            valueRange = 0f..safeDuration.toFloat(),
+            colors = SliderDefaults.colors(
+                thumbColor = if (isFlatStyle) Color.Transparent else progressColor,
+                activeTrackColor = progressColor,
+                inactiveTrackColor = primaryCtrlColor.copy(alpha = 0.28f)
+            ),
+            modifier = Modifier
+                .weight(1f)
+                .height(28.dp)
+                .padding(horizontal = 8.dp)
+                .testTag("player_seek_slider")
+        )
+        Text(
+            text = if (showRemainingTime) "-${FormatUtils.formatDuration(remainingMs)}"
+            else FormatUtils.formatDuration(safeDuration),
+            style = MaterialTheme.typography.labelSmall,
+            color = primaryCtrlColor.copy(alpha = 0.85f)
+        )
+    }
+}
