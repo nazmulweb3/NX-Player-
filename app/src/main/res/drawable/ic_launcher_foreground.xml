@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Soft luminous outer cyan aura behind the frosted-glass play triangle -->
+    <path
+        android:pathData="M34,30.5 C34,26.8 38.0,24.5 41.2,26.4 L79.8,49.9 C83.0,51.8 83.0,56.2 79.8,58.1 L41.2,81.6 C38.0,83.5 34,81.2 34,77.5 Z"
+        android:fillColor="#3300E5FF"
+        android:strokeWidth="4.2"
+        android:strokeColor="#2B00E5FF"
+        android:strokeLineJoin="round" />
+
+    <!-- Sleek rounded frosted-glass play triangle body (centered in safe zone) -->
+    <path
+        android:pathData="M35.5,32.0 C35.5,28.9 38.9,27.0 41.6,28.6 L77.6,50.6 C80.2,52.2 80.2,55.8 77.6,57.4 L41.6,79.4 C38.9,81.0 35.5,79.1 35.5,76.0 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="79"
+                android:endY="78"
+                android:startX="35"
+                android:startY="29"
+                android:type="linear">
+                <item android:color="#EEFFFFFF" android:offset="0.0" />
+                <item android:color="#CC80F3FF" android:offset="0.38" />
+                <item android:color="#B300B8D4" android:offset="0.78" />
+                <item android:color="#AA006B8F" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Upper frosted glass specular sheen facet -->
+    <path
+        android:pathData="M36.3,32.2 C36.3,29.6 39.1,28.0 41.4,29.4 L76.6,50.9 C77.6,51.5 77.8,52.6 77.5,53.4 L36.3,53.4 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="58"
+                android:endY="53"
+                android:startX="38"
+                android:startY="29"
+                android:type="linear">
+                <item android:color="#80FFFFFF" android:offset="0.0" />
+                <item android:color="#2280F3FF" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Luminous cyan-white specular edge highlight outline -->
+    <path
+        android:pathData="M35.5,32.0 C35.5,28.9 38.9,27.0 41.6,28.6 L77.6,50.6 C80.2,52.2 80.2,55.8 77.6,57.4 L41.6,79.4 C38.9,81.0 35.5,79.1 35.5,76.0 Z"
+        android:fillColor="#00000000"
+        android:strokeWidth="1.9"
+        android:strokeLineJoin="round">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="78"
+                android:endY="76"
+                android:startX="35"
+                android:startY="28"
+                android:type="linear">
+                <item android:color="#FFFFFFFF" android:offset="0.0" />
+                <item android:color="#FF80F3FF" android:offset="0.52" />
+                <item android:color="#FF00E5FF" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Clean geometric "NX" monogram cutout integrated inside the play triangle -->
+    <!-- Micro highlight under-stroke for crisp carved-glass depth -->
+    <group
+        android:translateX="0.4"
+        android:translateY="0.5">
+        <path
+            android:pathData="M41.8,59.8 L41.8,48.2 L49.6,59.8 L49.6,48.2"
+            android:fillColor="#00000000"
+            android:strokeWidth="3.0"
+            android:strokeColor="#55FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M54.0,48.2 L62.0,59.8 M62.0,48.2 L54.0,59.8"
+            android:fillColor="#00000000"
+            android:strokeWidth="3.0"
+            android:strokeColor="#55FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+    </group>
+
+    <!-- Primary geometric "NX" monogram cutout matching midnight-indigo background -->
+    <path
+        android:pathData="M41.8,59.8 L41.8,48.2 L49.6,59.8 L49.6,48.2"
+        android:fillColor="#00000000"
+        android:strokeWidth="2.9"
+        android:strokeColor="#F2131128"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M54.0,48.2 L62.0,59.8 M62.0,48.2 L54.0,59.8"
+        android:fillColor="#00000000"
+        android:strokeWidth="2.9"
+        android:strokeColor="#F2131128"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>
