@@ -295,4 +295,26 @@
     <string name="folder_size_large">বড়</string>
     <string name="show_folder_size">ফাইল সাইজ দেখান</string>
     <string name="show_folder_date">তারিখ দেখান</string>
+    <string name="menu_customize_player_layout">প্লেয়ার লেআউট কাস্টমাইজ</string>
+    <string name="folder_icon_style_title">ফোল্ডার আইকন স্টাইল</string>
+    <string name="folder_icon_custom_title">%1$s আইকন</string>
+    <string name="folder_icon_single_hint">এই ফোল্ডারের জন্য গ্লাস বা সলিড আইকন বেছে নিন</string>
+    <string name="folder_icon_global_hint">সব ফোল্ডার বা আলাদাভাবে আইকন সাজান</string>
+    <string name="folder_icon_preview_name">নমুনা ফোল্ডার</string>
+    <string name="folder_style_glass">গ্লাস</string>
+    <string name="folder_style_solid">সলিড</string>
+    <string name="folder_icon_apply_all_toggle">সব ফোল্ডারে একই আইকন দিন</string>
+    <string name="folder_icon_apply_all_desc">হোমের সব ফোল্ডারের রঙ পরিবর্তন করবে</string>
+    <string name="folder_icon_global_override_notice">সব ফোল্ডারে গ্লোবাল আইকন স্টাইল চালু আছে।</string>
+    <string name="turn_off">বন্ধ করুন</string>
+    <string name="folder_style_glass_header">গ্লাসমরফিজম ফোল্ডার আইকন</string>
+    <string name="folder_style_solid_header">সাধারণ সলিড রঙের আইকন</string>
+    <string name="folder_icon_shape_title">আইকন শেপ</string>
+    <string name="folder_shape_classic">ক্লাসিক</string>
+    <string name="folder_shape_media">মিডিয়া</string>
+    <string name="folder_shape_minimal">মিনিমাল</string>
+    <string name="reset_default">রিসেট</string>
+    <string name="folder_icon_apply_all_btn">সব ফোল্ডারে প্রয়োগ করুন</string>
+    <string name="player_expand_shortcuts">আরও শর্টকাট</string>
+    <string name="player_collapse_shortcuts">কম শর্টকাট দেখান</string>
 </resources>

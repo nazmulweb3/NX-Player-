@@ -74,7 +74,9 @@ fun FloatingGlassBottomNav(
     onToggleMiniPlay: () -> Unit,
     onOpenActivePlayer: () -> Unit,
     onCloseMiniPlayer: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showDefaultMiniPlayer: Boolean = true,
+    customMiniPlayerSlot: (@Composable () -> Unit)? = null
 ) {
     val tokens = LocalNxTheme.current
     Column(
@@ -85,9 +87,13 @@ fun FloatingGlassBottomNav(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Persistent mini bar when background audio play is active
+        if (customMiniPlayerSlot != null) {
+            customMiniPlayerSlot()
+        }
+
+        // Persistent mini bar when background video audio play is active
         AnimatedVisibility(
-            visible = playerState.hasActiveSession && playerState.currentTitle.isNotBlank(),
+            visible = showDefaultMiniPlayer && playerState.hasActiveSession && playerState.currentTitle.isNotBlank(),
             enter = fadeIn() + slideInVertically { it / 2 },
             exit = fadeOut() + slideOutVertically { it / 2 }
         ) {

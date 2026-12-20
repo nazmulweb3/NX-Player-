@@ -162,6 +162,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         override fun onTracksChanged(tracks: Tracks) {
             refreshTrackLists(tracks)
         }
+
+        override fun onRepeatModeChanged(repeatMode: Int) {
+            if (!MediaPlaybackService.isMusicModeActive) {
+                val loopOne = repeatMode == Player.REPEAT_MODE_ONE
+                _state.update { it.copy(loopEnabled = loopOne) }
+            }
+        }
     }
 
     init {
@@ -177,7 +184,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             _state.update {
                 it.copy(
                     playbackSpeed = prefs.playbackSpeed,
-                    loopEnabled = prefs.loopEnabled,
+                    loopEnabled = false,
                     shuffleEnabled = prefs.shuffleEnabled,
                     nightModeEnabled = prefs.nightModeEnabled,
                     nightModeIntensity = prefs.nightModeIntensity,
@@ -192,7 +199,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }
             player.playbackParameters = PlaybackParameters(prefs.playbackSpeed)
-            player.repeatMode = if (prefs.loopEnabled) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+            player.repeatMode = Player.REPEAT_MODE_OFF
             player.shuffleModeEnabled = prefs.shuffleEnabled
             applyAudioEffectsToEngine()
         }
@@ -225,7 +232,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         player.playWhenReady = true
+        MediaPlaybackService.isMusicModeActive = false
         MediaPlaybackService.isAudioOnlyActive = audioOnly
+        if (!alreadySame) {
+            player.repeatMode = Player.REPEAT_MODE_OFF
+        }
+        val currentLoopOne = player.repeatMode == Player.REPEAT_MODE_ONE
         startPlaybackServiceIfNeeded()
 
         _state.update {
@@ -237,6 +249,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 currentTitle = current.title,
                 durationMs = current.durationMs.coerceAtLeast(player.duration.coerceAtLeast(0L)),
                 isAudioOnly = audioOnly,
+                loopEnabled = currentLoopOne,
                 isLocked = false,
                 abPointAMs = null,
                 abPointBMs = null,
@@ -370,10 +383,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun toggleLoop() {
-        val next = !_state.value.loopEnabled
+        val next = player.repeatMode != Player.REPEAT_MODE_ONE
         player.repeatMode = if (next) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
         _state.update { it.copy(loopEnabled = next) }
-        viewModelScope.launch { prefsRepo.setLoopEnabled(next) }
     }
 
     fun toggleShuffle() {

@@ -117,6 +117,54 @@ enum class FolderCardSize(val id: String) {
     }
 }
 
+enum class FolderIconTheme(
+    val id: String,
+    val isGlass: Boolean,
+    val containerHex: Long,
+    val borderHex: Long,
+    val tintHex: Long,
+    val label: String
+) {
+    // Glassmorphism Presets
+    CYAN_GLASS("cyan_glass", true, 0xFFD6F4FC, 0xFF7DD3FC, 0xFF0284C7, "Cyan Glass"),
+    AURORA_PURPLE_GLASS("aurora_purple_glass", true, 0xFFEDE4FA, 0xFFC4B5FD, 0xFF7C3AED, "Aurora Purple"),
+    EMERALD_GLASS("emerald_glass", true, 0xFFD8F5EA, 0xFF6EE7B7, 0xFF059669, "Emerald Glass"),
+    ROSE_GLASS("rose_glass", true, 0xFFFCE4EC, 0xFFF9A8D4, 0xFFE11D48, "Rose Glass"),
+    AMBER_GLASS("amber_glass", true, 0xFFFEF3C7, 0xFFFCD34D, 0xFFD97706, "Amber Glass"),
+
+    // Normal Solid Color Presets
+    CLASSIC_BLUE("classic_blue", false, 0xFF2563EB, 0xFF3B82F6, 0xFFFFFFFF, "Classic Blue"),
+    OCEAN_TEAL("ocean_teal", false, 0xFF0D9488, 0xFF14B8A6, 0xFFFFFFFF, "Ocean Teal"),
+    SUNSET_ORANGE("sunset_orange", false, 0xFFEA580C, 0xFFF97316, 0xFFFFFFFF, "Sunset Orange"),
+    FOREST_GREEN("forest_green", false, 0xFF16A34A, 0xFF22C55E, 0xFFFFFFFF, "Forest Green"),
+    ROYAL_INDIGO("royal_indigo", false, 0xFF4F46E5, 0xFF6366F1, 0xFFFFFFFF, "Royal Indigo"),
+    CHARCOAL("charcoal", false, 0xFF334155, 0xFF475569, 0xFFFFFFFF, "Charcoal");
+
+    companion object {
+        val glassPresets: List<FolderIconTheme> = entries.filter { it.isGlass }
+        val solidPresets: List<FolderIconTheme> = entries.filter { !it.isGlass }
+        fun fromId(id: String?): FolderIconTheme =
+            entries.firstOrNull { it.id == id } ?: CYAN_GLASS
+    }
+}
+
+enum class FolderIconShape(val id: String, val label: String) {
+    CLASSIC("classic", "Classic"),
+    ROUNDED_MEDIA("rounded_media", "Media"),
+    MINIMALIST("minimalist", "Minimal");
+
+    companion object {
+        fun fromId(id: String?): FolderIconShape =
+            entries.firstOrNull { it.id == id } ?: CLASSIC
+    }
+}
+
+@Immutable
+data class FolderIconConfig(
+    val theme: FolderIconTheme = FolderIconTheme.CYAN_GLASS,
+    val shape: FolderIconShape = FolderIconShape.CLASSIC
+)
+
 enum class EqPreset(val id: String, val bandFactors: List<Float>) {
     NORMAL("normal", listOf(0f, 0f, 0f, 0f, 0f)),
     BASS("bass", listOf(0.8f, 0.5f, 0f, 0.1f, 0.2f)),
@@ -239,6 +287,10 @@ data class AppPreferences(
     val showHiddenFolders: Boolean = false,
     val isGridView: Boolean = false,
     val folderCardSize: FolderCardSize = FolderCardSize.COMPACT,
+    val folderIconTheme: FolderIconTheme = FolderIconTheme.CYAN_GLASS,
+    val folderIconShape: FolderIconShape = FolderIconShape.CLASSIC,
+    val applyFolderIconToAll: Boolean = false,
+    val customFolderIcons: Map<String, FolderIconConfig> = emptyMap(),
     val sortOrder: SortOrder = SortOrder.NAME,
     val hiddenFolderIds: Set<String> = emptySet(),
     val popupPlayEnabled: Boolean = true,

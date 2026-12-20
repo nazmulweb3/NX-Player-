@@ -44,6 +44,7 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.AppDestination
 import com.example.model.StorageType
+import com.example.model.VideoFolder
 import com.example.model.VideoItem
 import com.example.ui.components.FloatingGlassBottomNav
 import com.example.ui.components.MainNavTab
@@ -52,6 +53,7 @@ import com.example.ui.screens.CleanerSheet
 import com.example.ui.screens.CloudDriveSheet
 import com.example.ui.screens.CustomizePlayerSheet
 import com.example.ui.screens.FileTransferSheet
+import com.example.ui.screens.FolderIconStyleSheet
 import com.example.ui.screens.FolderVideosScreen
 import com.example.ui.screens.GeneralSettingsSheet
 import com.example.ui.screens.HomeScreen
@@ -68,7 +70,12 @@ import com.example.ui.screens.VideoPlayerScreen
 import com.example.ui.theme.LocalNxTheme
 import com.example.ui.theme.NXPlayerTheme
 import com.example.ui.theme.NxBackdrop
+import com.example.ui.components.MusicMiniPlayerBar
+import com.example.ui.screens.MusicEqualizerSheet
+import com.example.ui.screens.MusicLibraryScreen
+import com.example.ui.screens.MusicNowPlayingSheet
 import com.example.ui.viewmodel.MainViewModel
+import com.example.ui.viewmodel.MusicViewModel
 import com.example.ui.viewmodel.PlayerViewModel
 import com.example.util.FormatUtils
 import kotlinx.coroutines.launch
@@ -77,6 +84,7 @@ class MainActivity : ComponentActivity() {
 
     private val mainViewModel: MainViewModel by viewModels()
     private val playerViewModel: PlayerViewModel by viewModels()
+    private val musicViewModel: MusicViewModel by viewModels()
     private val incomingVideoUri = mutableStateOf<Uri?>(null)
     private var isInVideoPlayer: Boolean = false
 
@@ -88,6 +96,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val mainState by mainViewModel.uiState.collectAsStateWithLifecycle()
             val playerState by playerViewModel.state.collectAsStateWithLifecycle()
+            val musicState by musicViewModel.state.collectAsStateWithLifecycle()
             val prefs = mainState.preferences
 
             // Runtime instant locale resources wrapper (supports English, Bangla, Chinese, Japanese, Arabic RTL, Hindi, Russian)
@@ -109,8 +118,10 @@ class MainActivity : ComponentActivity() {
                     NxPlayerApp(
                         mainViewModel = mainViewModel,
                         playerViewModel = playerViewModel,
+                        musicViewModel = musicViewModel,
                         mainState = mainState,
                         playerState = playerState,
+                        musicState = musicState,
                         incomingUri = incomingVideoUri.value,
                         onIncomingUriConsumed = { incomingVideoUri.value = null },
                         onPlayerVisibilityChanged = { visible -> isInVideoPlayer = visible }
@@ -150,8 +161,10 @@ class MainActivity : ComponentActivity() {
 private fun NxPlayerApp(
     mainViewModel: MainViewModel,
     playerViewModel: PlayerViewModel,
+    musicViewModel: MusicViewModel,
     mainState: com.example.ui.viewmodel.MainUiState,
     playerState: com.example.ui.viewmodel.PlayerUiState,
+    musicState: com.example.ui.viewmodel.MusicUiState,
     incomingUri: Uri?,
     onIncomingUriConsumed: () -> Unit,
     onPlayerVisibilityChanged: (Boolean) -> Unit
@@ -179,24 +192,33 @@ private fun NxPlayerApp(
     var showStatusSaverSheet by remember { mutableStateOf(false) }
     var showCleanerSheet by remember { mutableStateOf(false) }
     var showLegalHelpSheet by remember { mutableStateOf(false) }
+    var showFolderIconSheet by remember { mutableStateOf(false) }
+    var folderIconTarget by remember { mutableStateOf<VideoFolder?>(null) }
+    var showMusicNowPlaying by remember { mutableStateOf(false) }
+    var showMusicEqSheet by remember { mutableStateOf(false) }
 
-    val inPlayer = destination is AppDestination.Player
+    val inPlayer = destination is AppDestination.Player || showMusicNowPlaying
     LaunchedEffect(inPlayer) {
-        onPlayerVisibilityChanged(inPlayer)
+        onPlayerVisibilityChanged(destination is AppDestination.Player)
     }
 
     // Dynamically adjust status & navigation bar icon contrast for Crystal Light Glass vs dark themes
     SideEffect {
         val window = (context as? android.app.Activity)?.window ?: return@SideEffect
         val controller = WindowCompat.getInsetsController(window, view)
-        val useLightBars = !inPlayer && tokens.isLight
+        val useLightBars = destination !is AppDestination.Player && tokens.isLight
         controller.isAppearanceLightStatusBars = useLightBars
         controller.isAppearanceLightNavigationBars = useLightBars
     }
 
-    // Storage permission launcher (API 33+ granular READ_MEDIA_VIDEO; legacy READ_EXTERNAL_STORAGE below 33)
+    // Storage permission launcher (API 33+ granular READ_MEDIA_VIDEO / READ_MEDIA_AUDIO; legacy READ_EXTERNAL_STORAGE below 33)
     val videoPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         Manifest.permission.READ_MEDIA_VIDEO
+    } else {
+        Manifest.permission.READ_EXTERNAL_STORAGE
+    }
+    val audioPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        Manifest.permission.READ_MEDIA_AUDIO
     } else {
         Manifest.permission.READ_EXTERNAL_STORAGE
     }
@@ -220,13 +242,47 @@ private fun NxPlayerApp(
         }
     }
 
-    // Check current permission on startup
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        musicViewModel.onPermissionUpdated(granted)
+        if (granted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val hasNotif = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!hasNotif) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    val audioPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            musicViewModel.pickAndPlayAudioUri(uri)
+        }
+    }
+
+    // Check current video & audio permissions on startup
     LaunchedEffect(Unit) {
-        val granted = ContextCompat.checkSelfPermission(
+        val videoGranted = ContextCompat.checkSelfPermission(
             context,
             videoPermission
         ) == PackageManager.PERMISSION_GRANTED
-        mainViewModel.onPermissionUpdated(granted)
+        mainViewModel.onPermissionUpdated(videoGranted)
+        val audioGranted = ContextCompat.checkSelfPermission(
+            context,
+            audioPermission
+        ) == PackageManager.PERMISSION_GRANTED
+        musicViewModel.onPermissionUpdated(audioGranted)
     }
 
     fun playVideoQueue(queue: List<VideoItem>, startUri: String, audioOnly: Boolean, fromPrivate: Boolean = false) {
@@ -271,7 +327,8 @@ private fun NxPlayerApp(
     val isMainTab = destination is AppDestination.Home ||
         destination is AppDestination.MusicPlayer ||
         destination is AppDestination.Settings
-    val bottomPadding = if (playerState.hasActiveSession) 186 else 120
+    val hasAnyMini = musicState.isMusicSessionActive || playerState.hasActiveSession
+    val bottomPadding = if (hasAnyMini) 186 else 120
 
     val activeTab = when {
         showFileTransferSheet -> MainNavTab.TRANSFER
@@ -315,6 +372,10 @@ private fun NxPlayerApp(
                         onDeleteFolder = { folder ->
                             mainViewModel.moveFolderToRecycleBin(folder)
                             showMessage(resources.getString(R.string.folder_moved_to_bin))
+                        },
+                        onCustomizeFolderIcon = { folder ->
+                            folderIconTarget = folder
+                            showFolderIconSheet = true
                         },
                         onOpenMusic = { destination = AppDestination.MusicPlayer },
                         onOpenFileTransfer = { showFileTransferSheet = true },
@@ -390,6 +451,11 @@ private fun NxPlayerApp(
                         onOpenRecycleBin = { showRecycleBinSheet = true },
                         onOpenStatusSaver = { showStatusSaverSheet = true },
                         onOpenAppTheme = { showAppThemeSheet = true },
+                        onOpenCustomizePlayer = { showCustomizeSheet = true },
+                        onOpenFolderIconStyle = {
+                            folderIconTarget = null
+                            showFolderIconSheet = true
+                        },
                         onOpenGeneralSettings = { showGeneralSettingsSheet = true },
                         onTogglePopupPlay = mainViewModel::setPopupPlayEnabled,
                         onOpenLegalHelp = { showLegalHelpSheet = true },
@@ -465,12 +531,26 @@ private fun NxPlayerApp(
                 }
 
                 is AppDestination.MusicPlayer -> {
-                    MusicPlayerScreen(
-                        tracks = mainState.publicVideos,
-                        playerViewModel = playerViewModel,
-                        playerState = playerState,
-                        onBack = { destination = AppDestination.Home },
-                        showBackButton = false,
+                    MusicLibraryScreen(
+                        state = musicState,
+                        onRequestAudioPermission = { audioPermissionLauncher.launch(audioPermission) },
+                        onPickAudioFile = { audioPickerLauncher.launch(arrayOf("audio/*")) },
+                        onRefresh = { musicViewModel.scanAudioLibrary() },
+                        onSelectTab = musicViewModel::selectTab,
+                        onSearchChange = musicViewModel::setSearchQuery,
+                        onSortChange = musicViewModel::setSortOrder,
+                        onPlayQueue = { q, uri ->
+                            musicViewModel.playQueue(q, uri)
+                        },
+                        onPlayNext = musicViewModel::playNextInQueue,
+                        onToggleFavorite = musicViewModel::toggleFavorite,
+                        onCreatePlaylist = musicViewModel::createPlaylist,
+                        onDeletePlaylist = musicViewModel::deletePlaylist,
+                        onAddToPlaylist = musicViewModel::addTrackToPlaylist,
+                        onRemoveFromPlaylist = musicViewModel::removeTrackFromPlaylist,
+                        onSaveTagOverride = musicViewModel::saveTagOverride,
+                        onOpenEqualizer = { showMusicEqSheet = true },
+                        onShowMessage = ::showMessage,
                         bottomPaddingDp = bottomPadding
                     )
                 }
@@ -478,7 +558,7 @@ private fun NxPlayerApp(
         }
 
         // Floating Frosted Glass Pill Bar (Folders, Music, Transfer, Settings) + Mini Player
-        if (isMainTab) {
+        if (isMainTab && !showMusicNowPlaying) {
             FloatingGlassBottomNav(
                 activeTab = activeTab,
                 onSelectFolders = {
@@ -509,7 +589,35 @@ private fun NxPlayerApp(
                     }
                 },
                 onCloseMiniPlayer = { playerViewModel.stopAndClearSession() },
+                showDefaultMiniPlayer = !musicState.isMusicSessionActive,
+                customMiniPlayerSlot = {
+                    MusicMiniPlayerBar(
+                        musicState = musicState,
+                        onExpand = { showMusicNowPlaying = true },
+                        onTogglePlay = { musicViewModel.togglePlayPause() },
+                        onNext = { musicViewModel.playNext() }
+                    )
+                },
                 modifier = Modifier.align(Alignment.BottomCenter)
+            )
+        }
+
+        // Full-Screen Poweramp-style Music Now Playing Overlay
+        if (showMusicNowPlaying && musicState.currentTrack != null) {
+            MusicNowPlayingSheet(
+                state = musicState,
+                onCollapse = { showMusicNowPlaying = false },
+                onTogglePlay = musicViewModel::togglePlayPause,
+                onPrevious = musicViewModel::playPrevious,
+                onNext = musicViewModel::playNext,
+                onSeek = musicViewModel::seekTo,
+                onToggleShuffle = musicViewModel::toggleShuffle,
+                onCycleRepeat = musicViewModel::cycleRepeatMode,
+                onToggleFavorite = musicViewModel::toggleFavorite,
+                onSetSleepTimer = musicViewModel::setSleepTimerMinutes,
+                onOpenEqualizer = { showMusicEqSheet = true },
+                onSaveTagOverride = musicViewModel::saveTagOverride,
+                onShowMessage = ::showMessage
             )
         }
 
@@ -545,10 +653,17 @@ private fun NxPlayerApp(
         )
     }
 
-    // File Transfer Sheet
+    // File Transfer Sheet (NX-to-NX high-speed NIO engine + folder selection + live speedometer)
     if (showFileTransferSheet) {
         FileTransferSheet(
             videos = mainState.publicVideos,
+            folders = mainState.allFolders,
+            onPlayCompletedUri = { uriStr ->
+                scope.launch {
+                    val item = mainViewModel.resolvePickedUri(Uri.parse(uriStr))
+                    playVideoQueue(listOf(item), item.uriString, audioOnly = false)
+                }
+            },
             onShowMessage = ::showMessage,
             onDismiss = { showFileTransferSheet = false }
         )
@@ -697,6 +812,46 @@ private fun NxPlayerApp(
             },
             onShowMessage = ::showMessage,
             onDismiss = { showCleanerSheet = false }
+        )
+    }
+
+    // Folder Icon Style Sheet (Global & Per-Folder Glassmorphism / Solid presets)
+    if (showFolderIconSheet) {
+        FolderIconStyleSheet(
+            preferences = mainState.preferences,
+            targetFolder = folderIconTarget,
+            onSelectGlobalTheme = mainViewModel::setFolderIconTheme,
+            onSelectGlobalShape = mainViewModel::setFolderIconShape,
+            onToggleApplyToAll = mainViewModel::setApplyFolderIconToAll,
+            onApplyToAllNow = mainViewModel::applyFolderIconToAllFolders,
+            onSaveFolderCustomIcon = mainViewModel::setCustomFolderIcon,
+            onDismiss = {
+                showFolderIconSheet = false
+                folderIconTarget = null
+            }
+        )
+    }
+
+    // Poweramp-style 10-Band EQ & Tone DSP Sheet
+    if (showMusicEqSheet) {
+        MusicEqualizerSheet(
+            dsp = musicState.dsp,
+            currentTrack = musicState.currentTrack,
+            onToggleEnabled = musicViewModel::setEqEnabled,
+            onSelectPreset = musicViewModel::selectEqPreset,
+            onSetBand = musicViewModel::setEqBand,
+            onSetBassBoost = musicViewModel::setBassBoost,
+            onSetTreble = musicViewModel::setTreble,
+            onSetStereoExpand = musicViewModel::setStereoExpand,
+            onSetPreampDb = musicViewModel::setPreampDb,
+            onSetTempo = musicViewModel::setTempo,
+            onSetPitch = musicViewModel::setPitch,
+            onSetGapless = musicViewModel::setGaplessPlayback,
+            onSetCrossfadeSeconds = musicViewModel::setCrossfadeSeconds,
+            onSetHeadphoneAuto = musicViewModel::setHeadphoneAutoPlayPause,
+            onSaveTagOverride = musicViewModel::saveTagOverride,
+            onResetDefaults = musicViewModel::resetDspDefaults,
+            onDismiss = { showMusicEqSheet = false }
         )
     }
 

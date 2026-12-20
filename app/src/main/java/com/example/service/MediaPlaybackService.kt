@@ -11,6 +11,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.example.MainActivity
+import com.example.data.AudioDspEngine
 import com.example.data.AudioEffectsManager
 
 @OptIn(UnstableApi::class)
@@ -64,7 +65,11 @@ class MediaPlaybackService : MediaSessionService() {
         @Volatile
         var isAudioOnlyActive: Boolean = false
 
+        @Volatile
+        var isMusicModeActive: Boolean = false
+
         val audioEffectsManager = AudioEffectsManager()
+        val audioDspEngine = AudioDspEngine()
 
         fun getOrCreatePlayer(context: android.content.Context): ExoPlayer {
             sharedPlayer?.let { return it }

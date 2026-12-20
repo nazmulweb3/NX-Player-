@@ -273,6 +273,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         preferencesRepo.setFolderCardSize(size)
     }
 
+    fun setFolderIconTheme(theme: com.example.model.FolderIconTheme) = viewModelScope.launch {
+        preferencesRepo.setFolderIconTheme(theme)
+    }
+
+    fun setFolderIconShape(shape: com.example.model.FolderIconShape) = viewModelScope.launch {
+        preferencesRepo.setFolderIconShape(shape)
+    }
+
+    fun setApplyFolderIconToAll(applyAll: Boolean) = viewModelScope.launch {
+        preferencesRepo.setApplyFolderIconToAll(applyAll)
+    }
+
+    fun applyFolderIconToAllFolders(
+        theme: com.example.model.FolderIconTheme,
+        shape: com.example.model.FolderIconShape
+    ) = viewModelScope.launch {
+        preferencesRepo.applyFolderIconToAllFolders(theme, shape)
+    }
+
+    fun setCustomFolderIcon(folderId: String, config: com.example.model.FolderIconConfig?) = viewModelScope.launch {
+        preferencesRepo.setCustomFolderIcon(folderId, config)
+    }
+
     fun setSortOrder(order: SortOrder) = viewModelScope.launch {
         preferencesRepo.setSortOrder(order)
     }

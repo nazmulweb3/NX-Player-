@@ -295,4 +295,26 @@
     <string name="folder_size_large">大</string>
     <string name="show_folder_size">ファイルサイズを表示</string>
     <string name="show_folder_date">日付を表示</string>
+    <string name="menu_customize_player_layout">プレーヤーレイアウト設定</string>
+    <string name="folder_icon_style_title">フォルダアイコンスタイル</string>
+    <string name="folder_icon_custom_title">%1$s アイコン</string>
+    <string name="folder_icon_single_hint">このフォルダのガラスまたは単色アイコンを選択</string>
+    <string name="folder_icon_global_hint">全体または個別にフォルダアイコンを設定</string>
+    <string name="folder_icon_preview_name">サンプルフォルダ</string>
+    <string name="folder_style_glass">ガラス</string>
+    <string name="folder_style_solid">ソリッド</string>
+    <string name="folder_icon_apply_all_toggle">すべてのフォルダに適用</string>
+    <string name="folder_icon_apply_all_desc">ホーム画面の個別カラーを上書きします</string>
+    <string name="folder_icon_global_override_notice">現在すべてのフォルダに共通スタイルが適用されています。</string>
+    <string name="turn_off">オフ</string>
+    <string name="folder_style_glass_header">グラスモーフィズムアイコン</string>
+    <string name="folder_style_solid_header">ソリッドカラーアイコン</string>
+    <string name="folder_icon_shape_title">アイコン形状</string>
+    <string name="folder_shape_classic">クラシック</string>
+    <string name="folder_shape_media">メディア</string>
+    <string name="folder_shape_minimal">ミニマル</string>
+    <string name="reset_default">リセット</string>
+    <string name="folder_icon_apply_all_btn">すべてのフォルダに適用</string>
+    <string name="player_expand_shortcuts">その他のショートカット</string>
+    <string name="player_collapse_shortcuts">ショートカットを折りたたむ</string>
 </resources>

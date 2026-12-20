@@ -1,6 +1,7 @@
 package com.example.ui.theme
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -24,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,12 +37,17 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.CustomThemeStore
 import com.example.model.StorageType
 
 /**
@@ -52,54 +60,79 @@ fun NxBackdrop(
     content: @Composable BoxScope.() -> Unit
 ) {
     val tokens = LocalNxTheme.current
+    val customCfg by CustomThemeStore.config.collectAsStateWithLifecycle()
+    val customBmp by CustomThemeStore.wallpaperBitmap.collectAsStateWithLifecycle()
+    val showCustomWallpaper = customCfg.enabled && customBmp != null
+
     Box(
         modifier = modifier.drawBehind {
-            drawRect(
-                brush = Brush.linearGradient(
-                    colors = listOf(tokens.backgroundTop, tokens.backgroundBottom),
-                    start = Offset(0f, 0f),
-                    end = Offset(size.width, size.height)
+            if (!showCustomWallpaper) {
+                drawRect(
+                    brush = Brush.linearGradient(
+                        colors = listOf(tokens.backgroundTop, tokens.backgroundBottom),
+                        start = Offset(0f, 0f),
+                        end = Offset(size.width, size.height)
+                    )
                 )
-            )
-            if (tokens.isGlass) {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(tokens.glowPrimary, Color.Transparent),
-                        center = Offset(size.width * 0.14f, size.height * 0.10f),
-                        radius = size.maxDimension * 0.60f
-                    ),
-                    radius = size.maxDimension * 0.60f,
-                    center = Offset(size.width * 0.14f, size.height * 0.10f)
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(tokens.glowSecondary, Color.Transparent),
-                        center = Offset(size.width * 0.88f, size.height * 0.82f),
-                        radius = size.maxDimension * 0.56f
-                    ),
-                    radius = size.maxDimension * 0.56f,
-                    center = Offset(size.width * 0.88f, size.height * 0.82f)
-                )
-                if (tokens.isLight) {
+                if (tokens.isGlass) {
                     drawCircle(
                         brush = Brush.radialGradient(
-                            colors = listOf(Color.White.copy(alpha = 0.65f), Color.Transparent),
-                            center = Offset(size.width * 0.78f, size.height * 0.18f),
-                            radius = size.maxDimension * 0.36f
+                            colors = listOf(tokens.glowPrimary, Color.Transparent),
+                            center = Offset(size.width * 0.14f, size.height * 0.10f),
+                            radius = size.maxDimension * 0.60f
                         ),
-                        radius = size.maxDimension * 0.36f,
-                        center = Offset(size.width * 0.78f, size.height * 0.18f)
+                        radius = size.maxDimension * 0.60f,
+                        center = Offset(size.width * 0.14f, size.height * 0.10f)
                     )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(tokens.glowSecondary, Color.Transparent),
+                            center = Offset(size.width * 0.88f, size.height * 0.82f),
+                            radius = size.maxDimension * 0.56f
+                        ),
+                        radius = size.maxDimension * 0.56f,
+                        center = Offset(size.width * 0.88f, size.height * 0.82f)
+                    )
+                    if (tokens.isLight) {
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(Color.White.copy(alpha = 0.65f), Color.Transparent),
+                                center = Offset(size.width * 0.78f, size.height * 0.18f),
+                                radius = size.maxDimension * 0.36f
+                            ),
+                            radius = size.maxDimension * 0.36f,
+                            center = Offset(size.width * 0.78f, size.height * 0.18f)
+                        )
+                    }
                 }
             }
-        },
-        content = content
-    )
+        }
+    ) {
+        if (showCustomWallpaper) {
+            val bmp = customBmp
+            if (bmp != null) {
+                Image(
+                    bitmap = bmp.asImageBitmap(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                // Live dim / readability tint overlay
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = customCfg.dimPercent.coerceIn(0f, 0.70f)))
+                )
+            }
+        }
+        content()
+    }
 }
 
 /**
  * Translucent frosted glass surface with 1.dp white specular border and soft elevation shadow
  * in Crystal Light Glass mode (zero heavy RenderEffect blur passes).
+ * Automatically adapts to Custom Gallery Wallpaper Glass Mode / Normal Mode opacity.
  */
 @Composable
 fun GlassContainer(
@@ -111,8 +144,17 @@ fun GlassContainer(
     content: @Composable BoxScope.() -> Unit
 ) {
     val tokens = LocalNxTheme.current
-    val fillBrush = remember(tokens, strong) {
-        if (strong) {
+    val customCfg by CustomThemeStore.config.collectAsStateWithLifecycle()
+    val customActive = customCfg.enabled
+
+    val fillBrush = remember(tokens, strong, customActive) {
+        if (customActive) {
+            if (strong) {
+                Brush.verticalGradient(listOf(tokens.glassStrongSurface, tokens.glassStrongSurface))
+            } else {
+                Brush.linearGradient(listOf(tokens.glassSurfaceTop, tokens.glassSurfaceBottom))
+            }
+        } else if (strong) {
             Brush.verticalGradient(
                 listOf(
                     tokens.glassStrongSurface,
@@ -328,39 +370,41 @@ fun GlassFilterPill(
 
     Box(
         modifier = modifier
-            .minimumInteractiveComponentSize()
-            .height(38.dp)
+            .height(24.dp)
             .then(
-                if (tokens.isLight && selected) Modifier.shadow(6.dp, CircleShape, ambientColor = Color(0xFF3B82F6).copy(alpha = 0.35f), spotColor = Color(0xFF4F46E5).copy(alpha = 0.35f))
-                else if (tokens.isLight) Modifier.shadow(3.dp, CircleShape, ambientColor = tokens.shadowColor, spotColor = tokens.shadowColor)
+                if (tokens.isLight && selected) Modifier.shadow(3.dp, CircleShape, ambientColor = Color(0xFF3B82F6).copy(alpha = 0.28f), spotColor = Color(0xFF4F46E5).copy(alpha = 0.28f))
+                else if (tokens.isLight) Modifier.shadow(2.dp, CircleShape, ambientColor = tokens.shadowColor, spotColor = tokens.shadowColor)
                 else Modifier
             )
             .clip(CircleShape)
             .background(bgBrush, CircleShape)
-            .border(if (tokens.isLight) 1.dp else 0.9.dp, borderColor, CircleShape)
+            .border(if (tokens.isLight) 0.8.dp else 0.75.dp, borderColor, CircleShape)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = ripple(color = tokens.accent.copy(alpha = 0.22f)),
                 onClick = onClick
             )
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = 10.dp, vertical = 2.dp),
         contentAlignment = Alignment.Center
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             if (icon != null) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
                     tint = iconColor,
-                    modifier = Modifier.size(15.dp)
+                    modifier = Modifier.size(12.dp)
                 )
             }
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 10.sp,
+                    lineHeight = 12.sp
+                ),
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                 color = textColor,
                 maxLines = 1

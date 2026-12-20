@@ -95,6 +95,21 @@ import com.example.ui.theme.GlassContainer
 import com.example.ui.theme.LocalNxTheme
 import com.example.ui.theme.SoftIconBox
 import com.example.ui.theme.buildThemeTokens
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.CustomBgCardStyle
+import com.example.data.CustomTextContrast
+import com.example.data.CustomThemeStore
 import com.example.util.FormatUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -120,6 +135,27 @@ fun AppThemeSheet(
     onDismiss: () -> Unit
 ) {
     val tokens = LocalNxTheme.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(Unit) {
+        CustomThemeStore.ensureInitialized(context)
+    }
+    val customCfg by CustomThemeStore.config.collectAsStateWithLifecycle()
+    val customBmp by CustomThemeStore.wallpaperBitmap.collectAsStateWithLifecycle()
+    var statusNote by remember { mutableStateOf<String?>(null) }
+
+    val galleryPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                val ok = CustomThemeStore.saveGalleryImage(context, uri)
+                statusNote = if (ok) "Custom gallery wallpaper applied" else "Failed to load selected image"
+            }
+        }
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = tokens.glassStrongSurface,
@@ -128,14 +164,248 @@ fun AppThemeSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(stringResource(R.string.theme_preset_title), style = MaterialTheme.typography.headlineSmall, color = tokens.textPrimary)
+
+            // Custom Gallery Wallpaper Card
+            GlassContainer(
+                shape = RoundedCornerShape(20.dp),
+                accentBorder = customCfg.enabled && customBmp != null,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("custom_wallpaper_card")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(tokens.iconContainerBg)
+                                .border(1.dp, tokens.glassBorder, RoundedCornerShape(12.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val bmp = customBmp
+                            if (bmp != null) {
+                                Image(
+                                    bitmap = bmp.asImageBitmap(),
+                                    contentDescription = "Custom wallpaper preview",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                                )
+                            } else {
+                                Icon(Icons.Rounded.PhotoLibrary, null, tint = tokens.iconTint, modifier = Modifier.size(22.dp))
+                            }
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Custom Gallery Wallpaper",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = tokens.textPrimary
+                            )
+                            Text(
+                                text = when {
+                                    customCfg.enabled && customBmp != null -> "Active • ${customCfg.cardStyle.label}"
+                                    customBmp != null -> "Saved in app • Tap to enable"
+                                    else -> "Use any gallery photo as live background"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tokens.textSecondary
+                            )
+                        }
+                        if (customBmp != null) {
+                            Switch(
+                                checked = customCfg.enabled,
+                                onCheckedChange = { CustomThemeStore.setEnabled(context, it) },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = Color(0xFF1E88E5)
+                                ),
+                                modifier = Modifier.testTag("custom_wallpaper_toggle")
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = { galleryPicker.launch("image/*") },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E88E5)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("choose_gallery_photo_btn")
+                        ) {
+                            Icon(Icons.Rounded.PhotoLibrary, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Choose Photo", color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                CustomThemeStore.resetToDefault(context)
+                                onSelectTheme(AppThemePreset.CRYSTAL_LIGHT_GLASS)
+                                statusNote = "Reset to Crystal Light Glass"
+                            },
+                            modifier = Modifier.testTag("reset_crystal_light_btn")
+                        ) {
+                            Icon(Icons.Rounded.RestartAlt, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Reset", maxLines = 1)
+                        }
+                    }
+
+                    statusNote?.let { note ->
+                        Text(
+                            text = note,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.iconTint,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
+                    // Dual Style Switcher + Sliders + Text Contrast (shown whenever photo is active or saved)
+                    if (customBmp != null && customCfg.enabled) {
+                        HorizontalDivider(color = tokens.glassBorder.copy(alpha = 0.5f))
+
+                        // Segmented Dual Style Switcher: Glass Mode vs Normal Mode
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (tokens.isLight) Color(0xFFE2EEFA) else Color.White.copy(alpha = 0.12f))
+                                .padding(3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            CustomBgCardStyle.entries.forEach { style ->
+                                val selected = customCfg.cardStyle == style
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .background(if (selected) Color(0xFF1E88E5) else Color.Transparent)
+                                        .clickable { CustomThemeStore.updateStyle(context, style) }
+                                        .padding(vertical = 7.dp)
+                                        .testTag("custom_style_${style.name.lowercase()}"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = if (style == CustomBgCardStyle.GLASS) "Glass Mode" else "Normal Mode",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (selected) Color.White else tokens.textPrimary
+                                    )
+                                }
+                            }
+                        }
+
+                        // Card Opacity Slider (20% - 85%)
+                        Column {
+                            Text(
+                                text = if (customCfg.cardStyle == CustomBgCardStyle.GLASS) {
+                                    "Glass Card Opacity: ${(customCfg.cardOpacity * 100).toInt()}%"
+                                } else {
+                                    "Card Surface Density: ${(customCfg.cardOpacity * 100).toInt()}%"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = tokens.textPrimary
+                            )
+                            Slider(
+                                value = customCfg.cardOpacity,
+                                onValueChange = { CustomThemeStore.updateOpacity(context, it) },
+                                valueRange = 0.20f..0.85f,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = Color(0xFF1E88E5),
+                                    activeTrackColor = Color(0xFF1E88E5)
+                                ),
+                                modifier = Modifier.testTag("custom_opacity_slider")
+                            )
+                        }
+
+                        // Photo Dim / Overlay Tint Slider (0% - 70%)
+                        Column {
+                            Text(
+                                text = "Background Dim / Tint: ${(customCfg.dimPercent * 100).toInt()}%",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = tokens.textPrimary
+                            )
+                            Slider(
+                                value = customCfg.dimPercent,
+                                onValueChange = { CustomThemeStore.updateDim(context, it) },
+                                valueRange = 0f..0.70f,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = Color(0xFF00B8D4),
+                                    activeTrackColor = Color(0xFF00B8D4)
+                                ),
+                                modifier = Modifier.testTag("custom_dim_slider")
+                            )
+                        }
+
+                        // Text Contrast Mode: Auto | White Text | Dark Text
+                        Text(
+                            text = "Text Color Mode",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = tokens.textPrimary
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            CustomTextContrast.entries.forEach { mode ->
+                                val selected = customCfg.textContrast == mode
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(
+                                            if (selected) Color(0xFF1E88E5)
+                                            else if (tokens.isLight) Color.White.copy(alpha = 0.65f)
+                                            else Color.White.copy(alpha = 0.12f)
+                                        )
+                                        .border(
+                                            0.8.dp,
+                                            if (selected) Color.Transparent else tokens.glassBorder,
+                                            RoundedCornerShape(10.dp)
+                                        )
+                                        .clickable { CustomThemeStore.updateTextContrast(context, mode) }
+                                        .padding(vertical = 7.dp)
+                                        .testTag("custom_text_${mode.name.lowercase()}"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = mode.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) Color.White else tokens.textPrimary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(AppThemePreset.entries, key = { it.id }) { preset ->
                     val preview = remember(preset, preferences.accentColor) { buildThemeTokens(preset, preferences.accentColor) }
-                    val selected = preferences.themePreset == preset
+                    val selected = !customCfg.enabled && preferences.themePreset == preset
                     Column(
                         modifier = Modifier
                             .width(120.dp)
@@ -146,7 +416,10 @@ fun AppThemeSheet(
                                 color = if (selected) preview.accent else preview.glassBorder,
                                 shape = RoundedCornerShape(18.dp)
                             )
-                            .clickable { onSelectTheme(preset) }
+                            .clickable {
+                                CustomThemeStore.setEnabled(context, false)
+                                onSelectTheme(preset)
+                            }
                             .padding(12.dp)
                             .testTag("theme_${preset.id}")
                     ) {
@@ -214,7 +487,7 @@ fun AppThemeSheet(
                     }
                 }
             }
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(22.dp))
         }
     }
 }

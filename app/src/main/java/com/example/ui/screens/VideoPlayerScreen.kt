@@ -9,15 +9,24 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.util.Rational
+import android.view.Gravity
 import android.view.ViewGroup
+import android.view.WindowManager
+import android.graphics.Color as AndroidColor
+import android.graphics.Typeface
+import android.util.TypedValue
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -46,6 +55,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AspectRatio
@@ -72,6 +83,8 @@ import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Forward10
+import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Timer
@@ -115,8 +128,10 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import com.example.R
+import com.example.data.PlayerDisplayPrefsStore
 import com.example.model.AppPreferences
 import com.example.model.AspectRatioMode
 import com.example.model.EqPreset
@@ -128,6 +143,7 @@ import com.example.ui.viewmodel.PlayerUiState
 import com.example.ui.viewmodel.PlayerViewModel
 import com.example.util.FormatUtils
 import com.example.util.ShareHelper
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 
 private val PlayerSoftBlue = Color(0xFF64B5F6)
@@ -160,6 +176,13 @@ fun VideoPlayerScreen(
     var controlsVisible by remember { mutableStateOf(true) }
     var lastInteractionMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var showRightDrawer by remember { mutableStateOf(false) }
+    var showTabbedSettingsPanel by remember { mutableStateOf(false) }
+    var tabbedSettingsInitialTab by remember { mutableStateOf(0) }
+    var shortcutsExpanded by remember { mutableStateOf(false) }
+
+    // SharedPreferences-backed MX Player display/navigation/subtitle settings
+    val displayPrefsStore = remember(context) { PlayerDisplayPrefsStore(context) }
+    val displaySettings by displayPrefsStore.settings.collectAsStateWithLifecycle()
 
     // Modal dialogs state
     var showAudioTrackDialog by remember { mutableStateOf(false) }
@@ -177,18 +200,25 @@ fun VideoPlayerScreen(
     var showPlaylistDialog by remember { mutableStateOf(false) }
     var showTutorialDialog by remember { mutableStateOf(false) }
 
-    // Track current brightness for Display Settings dialog
+    // Track current brightness & volume for MX-style left/right vertical pill bars
     var currentBrightness by remember {
         val initial = activity?.window?.attributes?.screenBrightness ?: 0.5f
         mutableFloatStateOf(if (initial < 0f) 0.5f else initial)
     }
+    var showBrightnessPill by remember { mutableStateOf(false) }
+    var showVolumePill by remember { mutableStateOf(false) }
+    var currentVolumeRatio by remember {
+        val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        mutableFloatStateOf(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / max)
+    }
+    var kidsTouchEffectPos by remember { mutableStateOf<Pair<Float, Float>?>(null) }
 
     // Pinch-to-zoom & pan state
     var videoScale by remember { mutableFloatStateOf(1f) }
     var videoOffsetX by remember { mutableFloatStateOf(0f) }
     var videoOffsetY by remember { mutableFloatStateOf(0f) }
 
-    // Gesture overlay state
+    // Gesture overlay state (for horizontal seek & double-tap only)
     var gestureLabel by remember { mutableStateOf<String?>(null) }
     var gestureProgress by remember { mutableFloatStateOf(-1f) }
 
@@ -205,16 +235,30 @@ fun VideoPlayerScreen(
         }
     }
 
-    // Landscape default + immersive system bars
-    DisposableEffect(activity, uiState.isManualPortrait) {
+    // Orientation, notch cutout, keepScreenOn, and immersive system bars
+    DisposableEffect(activity, uiState.isManualPortrait, displaySettings.orientationMode, displaySettings.fullscreenNotchCutout, displaySettings.keepScreenOn) {
         val originalOrientation = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-        activity?.requestedOrientation = if (uiState.isManualPortrait) {
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-        } else {
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        activity?.requestedOrientation = when {
+            uiState.isManualPortrait || displaySettings.orientationMode == "Portrait" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            displaySettings.orientationMode == "Auto Rotation" -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+            else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         }
         val window = activity?.window
         if (window != null) {
+            if (displaySettings.keepScreenOn) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val lp = window.attributes
+                lp.layoutInDisplayCutoutMode = if (displaySettings.fullscreenNotchCutout) {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                } else {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER
+                }
+                window.attributes = lp
+            }
             val controller = WindowCompat.getInsetsController(window, view)
             controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             controller.hide(WindowInsetsCompat.Type.systemBars())
@@ -222,14 +266,16 @@ fun VideoPlayerScreen(
         onDispose {
             activity?.requestedOrientation = originalOrientation
             if (window != null) {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 WindowCompat.getInsetsController(window, view).show(WindowInsetsCompat.Type.systemBars())
             }
         }
     }
 
-    // Handle back cleanly (close drawer first, then check lock, then exit)
+    // Handle back cleanly (close overlays first, then check lock, then exit)
     BackHandler {
         when {
+            showTabbedSettingsPanel -> showTabbedSettingsPanel = false
             showRightDrawer -> showRightDrawer = false
             uiState.isLocked -> onShowMessage(resources.getString(R.string.action_unlock))
             else -> {
@@ -239,15 +285,15 @@ fun VideoPlayerScreen(
         }
     }
 
-    val anyOverlayOpen = showRightDrawer || showAudioTrackDialog || showSubtitleDialog ||
+    val anyOverlayOpen = showRightDrawer || showTabbedSettingsPanel || showAudioTrackDialog || showSubtitleDialog ||
         showSpeedDialog || showSleepDialog || showEqualizerSheet || showAudioEffectDialog ||
         showInfoDialog || showQueueDialog || showAspectDialog || showDisplayDialog ||
         showBookmarkDialog || showPlaylistDialog || showTutorialDialog
 
-    // Auto-hide controls timer
-    LaunchedEffect(controlsVisible, lastInteractionMs, preferences.autoHideDelay, uiState.isPlaying, isScrubbing, anyOverlayOpen) {
-        val delayMs = preferences.autoHideDelay.millis
-        if (controlsVisible && delayMs != null && uiState.isPlaying && !isScrubbing && !anyOverlayOpen) {
+    // Auto-hide controls timer driven by SharedPreferences Navigation/Controls setting
+    LaunchedEffect(controlsVisible, lastInteractionMs, displaySettings.autoHideSeconds, uiState.isPlaying, isScrubbing, anyOverlayOpen) {
+        val delayMs = displaySettings.autoHideSeconds * 1000L
+        if (controlsVisible && uiState.isPlaying && !isScrubbing && !anyOverlayOpen) {
             delay(delayMs)
             controlsVisible = false
         }
@@ -308,6 +354,22 @@ fun VideoPlayerScreen(
     val visibleQuickActions = remember(preferences.quickActionOrder, preferences.hiddenQuickActions) {
         preferences.quickActionOrder.filter { it !in preferences.hiddenQuickActions }
     }
+    val primaryOrder = remember {
+        listOf(
+            QuickActionId.SPEED,
+            QuickActionId.SCREENSHOT,
+            QuickActionId.BG_PLAY,
+            QuickActionId.ROTATION,
+            QuickActionId.LOOP
+        )
+    }
+    val primaryQuickActions = remember(visibleQuickActions) {
+        val preferred = primaryOrder.filter { it in visibleQuickActions }
+        if (preferred.isNotEmpty()) preferred else visibleQuickActions.take(5)
+    }
+    val secondaryQuickActions = remember(visibleQuickActions, primaryQuickActions) {
+        visibleQuickActions.filter { it !in primaryQuickActions }
+    }
 
     val isCurrentFavorite = uiState.currentUri.isNotBlank() && uiState.currentUri in preferences.favoriteVideoUris
     val currentBookmarks = remember(preferences.bookmarks, uiState.currentUri) {
@@ -336,8 +398,67 @@ fun VideoPlayerScreen(
                 },
                 update = { pv ->
                     pv.resizeMode = resizeMode
+                    pv.keepScreenOn = displaySettings.keepScreenOn
                     if (pv.player !== playerViewModel.player) {
                         pv.player = playerViewModel.player
+                    }
+                    // Apply live Text & Layout subtitle customization directly to ExoPlayer SubtitleView
+                    pv.subtitleView?.let { sv ->
+                        sv.setApplyEmbeddedStyles(false)
+                        sv.setApplyEmbeddedFontSizes(false)
+                        val scaledSize = (displaySettings.subtitleSizeSp * displaySettings.subtitleScalePercent / 100f).coerceIn(10f, 64f)
+                        sv.setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, scaledSize)
+                        sv.setBottomPaddingFraction((displaySettings.subtitleBottomMargin / 100f).coerceIn(0f, 0.5f))
+
+                        val baseTypeface = when (displaySettings.subtitleFont) {
+                            "Sans Serif" -> Typeface.SANS_SERIF
+                            "Serif" -> Typeface.SERIF
+                            "Monospace" -> Typeface.MONOSPACE
+                            else -> Typeface.DEFAULT
+                        }
+                        val styledTypeface = if (displaySettings.subtitleBold) {
+                            Typeface.create(baseTypeface, Typeface.BOLD)
+                        } else {
+                            Typeface.create(baseTypeface, Typeface.NORMAL)
+                        }
+                        val bgColor = when {
+                            displaySettings.subtitleBgEnabled -> displaySettings.subtitleBgColorHex.toInt()
+                            displaySettings.subtitleLayoutBgEnabled -> displaySettings.subtitleLayoutBgColorHex.toInt()
+                            else -> AndroidColor.TRANSPARENT
+                        }
+                        val edgeType = when {
+                            displaySettings.subtitleBorderEnabled && displaySettings.subtitleImproveStroke -> CaptionStyleCompat.EDGE_TYPE_OUTLINE
+                            displaySettings.subtitleBorderEnabled -> CaptionStyleCompat.EDGE_TYPE_OUTLINE
+                            displaySettings.subtitleShadow -> CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW
+                            else -> CaptionStyleCompat.EDGE_TYPE_NONE
+                        }
+                        val borderAlpha = (displaySettings.subtitleBorderOpacityPercent * 255 / 100).coerceIn(0, 255)
+                        val rawBorder = displaySettings.subtitleBorderColorHex.toInt()
+                        val edgeColor = AndroidColor.argb(
+                            borderAlpha,
+                            AndroidColor.red(rawBorder),
+                            AndroidColor.green(rawBorder),
+                            AndroidColor.blue(rawBorder)
+                        )
+                        sv.setStyle(
+                            CaptionStyleCompat(
+                                displaySettings.subtitleTextColorHex.toInt(),
+                                bgColor,
+                                AndroidColor.TRANSPARENT,
+                                edgeType,
+                                edgeColor,
+                                styledTypeface
+                            )
+                        )
+                        val lp = sv.layoutParams as? FrameLayout.LayoutParams
+                        if (lp != null) {
+                            lp.gravity = when (displaySettings.subtitleAlignment) {
+                                "Left" -> Gravity.START or Gravity.BOTTOM
+                                "Right" -> Gravity.END or Gravity.BOTTOM
+                                else -> Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM
+                            }
+                            sv.layoutParams = lp
+                        }
                     }
                 },
                 modifier = Modifier
@@ -394,15 +515,18 @@ fun VideoPlayerScreen(
             }
         }
 
-        // Gesture layer (tap, double-tap -10/+10, pinch zoom, left brightness, right volume, horizontal seek)
+        // Gesture layer (tap, double-tap Play/Pause or skip, pinch zoom, LEFT=Volume pill, RIGHT=Brightness pill, horizontal seek)
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(uiState.isLocked) {
+                .pointerInput(uiState.isLocked, displaySettings.doubleTapPlayPause, displaySettings.moveIntervalSec, displaySettings.lockMode) {
                     detectTapGestures(
-                        onTap = {
+                        onTap = { offset ->
                             if (uiState.isLocked) {
                                 touchControls()
+                                if (displaySettings.lockMode == "Kids Lock + Touch Effects") {
+                                    kidsTouchEffectPos = offset.x to offset.y
+                                }
                             } else {
                                 controlsVisible = !controlsVisible
                                 if (controlsVisible) lastInteractionMs = System.currentTimeMillis()
@@ -410,13 +534,19 @@ fun VideoPlayerScreen(
                         },
                         onDoubleTap = { offset ->
                             if (uiState.isLocked) return@detectTapGestures
-                            val isLeft = offset.x < size.width / 2f
-                            if (isLeft) {
-                                playerViewModel.seekBy(-10_000L)
-                                gestureLabel = "-10s"
+                            if (displaySettings.doubleTapPlayPause) {
+                                playerViewModel.togglePlayPause()
+                                gestureLabel = if (playerViewModel.state.value.isPlaying) "Play" else "Pause"
                             } else {
-                                playerViewModel.seekBy(10_000L)
-                                gestureLabel = "+10s"
+                                val stepMs = displaySettings.moveIntervalSec * 1000L
+                                val isLeft = offset.x < size.width / 2f
+                                if (isLeft) {
+                                    playerViewModel.seekBy(-stepMs)
+                                    gestureLabel = "-${displaySettings.moveIntervalSec}s"
+                                } else {
+                                    playerViewModel.seekBy(stepMs)
+                                    gestureLabel = "+${displaySettings.moveIntervalSec}s"
+                                }
                             }
                             gestureProgress = -1f
                         }
@@ -437,37 +567,49 @@ fun VideoPlayerScreen(
                         }
                     }
                 }
-                .pointerInput(uiState.isLocked, uiState.durationMs) {
+                .pointerInput(uiState.isLocked, displaySettings.brightnessGestureEnabled, displaySettings.volumeGestureEnabled) {
                     if (uiState.isLocked) return@pointerInput
                     var startX = 0f
                     detectVerticalDragGestures(
                         onDragStart = { startOffset -> startX = startOffset.x },
                         onDragEnd = {
-                            gestureLabel = null
-                            gestureProgress = -1f
+                            showBrightnessPill = false
+                            showVolumePill = false
+                        },
+                        onDragCancel = {
+                            showBrightnessPill = false
+                            showVolumePill = false
                         },
                         onVerticalDrag = { _, dragAmount ->
-                            val delta = -dragAmount / (size.height.coerceAtLeast(1) * 0.9f)
-                            if (startX < size.width / 2f) {
-                                val next = (currentBrightness + delta).coerceIn(0.05f, 1f)
-                                applyBrightness(next)
-                                gestureLabel = "${resources.getString(R.string.brightness_label)} ${(next * 100).toInt()}%"
-                                gestureProgress = next
+                            val delta = -dragAmount / (size.height.coerceAtLeast(1) * 0.85f)
+                            if (startX >= size.width / 2f) {
+                                // RIGHT half = Screen Brightness pill bar on far right
+                                if (displaySettings.brightnessGestureEnabled) {
+                                    val next = (currentBrightness + delta).coerceIn(0.05f, 1f)
+                                    applyBrightness(next)
+                                    showBrightnessPill = true
+                                    showVolumePill = false
+                                }
                             } else {
-                                val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-                                val cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / max
-                                val next = (cur + delta).coerceIn(0f, 1f)
-                                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, (next * max).toInt(), 0)
-                                gestureLabel = "${resources.getString(R.string.volume_label)} ${(next * 100).toInt()}%"
-                                gestureProgress = next
+                                // LEFT half = Device Media Volume pill bar on far left
+                                if (displaySettings.volumeGestureEnabled) {
+                                    val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                                    val cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / max
+                                    val next = (cur + delta).coerceIn(0f, 1f)
+                                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, (next * max).toInt(), 0)
+                                    currentVolumeRatio = next
+                                    showVolumePill = true
+                                    showBrightnessPill = false
+                                }
                             }
                         }
                     )
                 }
-                .pointerInput(uiState.isLocked, uiState.durationMs) {
+                .pointerInput(uiState.isLocked, uiState.durationMs, displaySettings.seekSpeedSecPerCm) {
                     if (uiState.isLocked) return@pointerInput
                     var dragStartPos = 0L
                     var accumulatedX = 0f
+                    val pxPerCm = view.resources.displayMetrics.xdpi / 2.54f
                     detectHorizontalDragGestures(
                         onDragStart = {
                             dragStartPos = playerViewModel.player.currentPosition
@@ -475,7 +617,8 @@ fun VideoPlayerScreen(
                         },
                         onDragEnd = {
                             if (kotlin.math.abs(accumulatedX) > 12f) {
-                                val deltaMs = (accumulatedX / size.width.coerceAtLeast(1) * 90_000f).toLong()
+                                val cm = accumulatedX / pxPerCm.coerceAtLeast(80f)
+                                val deltaMs = (cm * displaySettings.seekSpeedSecPerCm * 1000f).toLong()
                                 playerViewModel.seekTo(dragStartPos + deltaMs)
                             }
                             gestureLabel = null
@@ -483,18 +626,37 @@ fun VideoPlayerScreen(
                         },
                         onHorizontalDrag = { _, dragAmount ->
                             accumulatedX += dragAmount
-                            val deltaMs = (accumulatedX / size.width.coerceAtLeast(1) * 90_000f).toLong()
+                            val cm = accumulatedX / pxPerCm.coerceAtLeast(80f)
+                            val deltaMs = (cm * displaySettings.seekSpeedSecPerCm * 1000f).toLong()
                             val target = (dragStartPos + deltaMs).coerceIn(0L, uiState.durationMs.coerceAtLeast(1L))
-                            gestureLabel = FormatUtils.formatDuration(target)
-                            gestureProgress = -1f
+                            if (displaySettings.displaySeekPositionOverlay) {
+                                gestureLabel = FormatUtils.formatDuration(target)
+                                gestureProgress = -1f
+                            }
                         }
                     )
                 }
         )
 
+        // Kids Lock + Touch Effects playful glowing ripple dot
+        kidsTouchEffectPos?.let { (x, y) ->
+            LaunchedEffect(x, y) {
+                delay(550L)
+                kidsTouchEffectPos = null
+            }
+            Box(
+                modifier = Modifier
+                    .offset(x = (x / view.resources.displayMetrics.density).dp - 22.dp, y = (y / view.resources.displayMetrics.density).dp - 22.dp)
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(Color(0x6640C4FF))
+                    .border(2.dp, Color(0xFFFF6B8B), CircleShape)
+            )
+        }
+
         // Clear gesture badge timeout
         LaunchedEffect(gestureLabel) {
-            if (gestureLabel != null && gestureProgress < 0f) {
+            if (gestureLabel != null && gestureProgress < 0f && !isScrubbing) {
                 delay(750L)
                 gestureLabel = null
             }
@@ -513,50 +675,71 @@ fun VideoPlayerScreen(
         // Buffering spinner
         if (uiState.isBuffering) {
             CircularProgressIndicator(
-                color = overlayAccent,
+                color = Color(displaySettings.progressBarColorHex),
                 modifier = Modifier.align(Alignment.Center)
             )
         }
 
-        // Center gesture indicator pill
+        // MX Player-Style Left Vertical VOLUME Pill Bar (0%–100% + glowing #40C4FF fill + Speaker icon)
         AnimatedVisibility(
-            visible = gestureLabel != null,
+            visible = showVolumePill,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(start = 18.dp)
+        ) {
+            MxVerticalGesturePill(
+                progress = currentVolumeRatio,
+                percentText = "${(currentVolumeRatio * 100).toInt()}%",
+                icon = if (currentVolumeRatio <= 0.01f) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                tag = "player_volume_pill"
+            )
+        }
+
+        // MX Player-Style Right Vertical BRIGHTNESS Pill Bar (50%–100% / live + glowing #40C4FF fill + Sun icon)
+        AnimatedVisibility(
+            visible = showBrightnessPill,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(end = 18.dp)
+        ) {
+            MxVerticalGesturePill(
+                progress = currentBrightness,
+                percentText = "${(currentBrightness * 100).toInt()}%",
+                icon = Icons.Rounded.BrightnessHigh,
+                tag = "player_brightness_pill"
+            )
+        }
+
+        // Center timestamp / skip indicator overlay (shown during horizontal seek, scrub, or double-tap)
+        AnimatedVisibility(
+            visible = (isScrubbing && displaySettings.displaySeekPositionOverlay) || gestureLabel != null,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.Center)
         ) {
-            Column(
+            val labelText = if (isScrubbing && displaySettings.displaySeekPositionOverlay) {
+                FormatUtils.formatDuration(scrubPositionMs)
+            } else gestureLabel ?: ""
+            Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(16.dp))
                     .background(Color.Black.copy(alpha = 0.72f))
-                    .border(0.8.dp, overlayAccent.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+                    .border(0.8.dp, Color(0xFF40C4FF).copy(alpha = 0.5f), RoundedCornerShape(16.dp))
+                    .padding(horizontal = 22.dp, vertical = 12.dp),
+                contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = gestureLabel ?: "",
-                    style = MaterialTheme.typography.titleMedium,
+                    text = labelText,
+                    style = MaterialTheme.typography.headlineSmall,
                     color = Color.White,
                     fontWeight = FontWeight.Bold
                 )
-                if (gestureProgress >= 0f) {
-                    Spacer(Modifier.height(6.dp))
-                    Box(
-                        modifier = Modifier
-                            .width(110.dp)
-                            .height(4.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.25f))
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(gestureProgress.coerceIn(0f, 1f))
-                                .height(4.dp)
-                                .clip(CircleShape)
-                                .background(overlayAccent)
-                        )
-                    }
-                }
             }
         }
 
@@ -709,174 +892,155 @@ fun VideoPlayerScreen(
                         }
                     }
 
-                    // Horizontally Scrollable Circular Quick-Action Shortcuts Row (44.dp circles + labels underneath)
+                    // Compact Icon-Only Circular Quick-Action Shortcuts Row (42.dp circles, NO labels, > expand / < collapse)
                     AnimatedVisibility(visible = preferences.showShortcutsBar) {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.Top,
+                        val onQuickActionClick: (QuickActionId) -> Unit = { action ->
+                            touchControls()
+                            when (action) {
+                                QuickActionId.NIGHT_MODE -> {
+                                    val nextOn = !uiState.nightModeEnabled
+                                    playerViewModel.toggleNightMode()
+                                    showNightSlider = nextOn
+                                }
+                                QuickActionId.CUSTOMISE -> onOpenCustomize()
+                                QuickActionId.SHUFFLE -> playerViewModel.toggleShuffle()
+                                QuickActionId.MUTE -> playerViewModel.toggleMute()
+                                QuickActionId.SLEEP_TIMER -> showSleepDialog = true
+                                QuickActionId.AB_REPEAT -> {
+                                    when (playerViewModel.onAbRepeatTap()) {
+                                        "A" -> onShowMessage(
+                                            resources.getString(
+                                                R.string.ab_set_a,
+                                                FormatUtils.formatDuration(playerViewModel.player.currentPosition)
+                                            )
+                                        )
+                                        "AB" -> {
+                                            val s = playerViewModel.state.value
+                                            onShowMessage(
+                                                resources.getString(
+                                                    R.string.ab_active,
+                                                    FormatUtils.formatDuration(s.abPointAMs ?: 0L),
+                                                    FormatUtils.formatDuration(s.abPointBMs ?: 0L)
+                                                )
+                                            )
+                                        }
+                                        "CLEAR" -> onShowMessage(resources.getString(R.string.ab_cleared))
+                                    }
+                                }
+                                QuickActionId.AUDIO_EFFECT -> showAudioEffectDialog = true
+                                QuickActionId.EQUALIZER -> showEqualizerSheet = true
+                                QuickActionId.SPEED -> showSpeedDialog = true
+                                QuickActionId.SCREENSHOT -> {
+                                    playerViewModel.captureScreenshot { ok ->
+                                        onShowMessage(
+                                            resources.getString(
+                                                if (ok) R.string.screenshot_saved else R.string.screenshot_failed
+                                            )
+                                        )
+                                    }
+                                }
+                                QuickActionId.BG_PLAY -> {
+                                    val nextOn = !uiState.bgPlayEnabled
+                                    playerViewModel.toggleBackgroundPlay()
+                                    onShowMessage(
+                                        resources.getString(
+                                            if (nextOn) R.string.bg_play_enabled else R.string.bg_play_disabled
+                                        )
+                                    )
+                                }
+                                QuickActionId.ROTATION -> playerViewModel.toggleManualRotation()
+                                QuickActionId.LOOP -> playerViewModel.toggleLoop()
+                            }
+                        }
+
+                        AnimatedContent(
+                            targetState = shortcutsExpanded && secondaryQuickActions.isNotEmpty(),
+                            transitionSpec = {
+                                (fadeIn() + slideInHorizontally { width -> if (targetState) width / 5 else -width / 5 }) togetherWith
+                                    (fadeOut() + slideOutHorizontally { width -> if (targetState) -width / 5 else width / 5 })
+                            },
+                            label = "quick_actions_expand",
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .padding(top = 4.dp, start = 6.dp, end = 6.dp)
                                 .testTag("player_quick_actions_row")
-                        ) {
-                            items(items = visibleQuickActions, key = { it.id }) { action ->
-                                val (icon, active, activeTint) = when (action) {
-                                    QuickActionId.NIGHT_MODE -> Triple(Icons.Rounded.NightlightRound, uiState.nightModeEnabled, overlayAccent)
-                                    QuickActionId.CUSTOMISE -> Triple(Icons.Rounded.Edit, false, overlayAccent)
-                                    QuickActionId.SHUFFLE -> Triple(Icons.Rounded.Shuffle, uiState.shuffleEnabled, overlayAccent)
-                                    QuickActionId.MUTE -> Triple(
-                                        if (uiState.isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                                        uiState.isMuted,
-                                        overlayAccent
-                                    )
-                                    QuickActionId.SLEEP_TIMER -> Triple(
-                                        Icons.Rounded.Timer,
-                                        uiState.sleepTimerRemainingSec > 0 || uiState.sleepAtEndOfVideo,
-                                        overlayAccent
-                                    )
-                                    QuickActionId.AB_REPEAT -> Triple(Icons.Rounded.Repeat, uiState.abPointAMs != null, overlayAccent)
-                                    QuickActionId.AUDIO_EFFECT -> Triple(
-                                        Icons.Rounded.GraphicEq,
-                                        uiState.eqEnabled && (uiState.bassBoostStrength > 0 || uiState.loudnessGainMb > 0 || uiState.virtualizerStrength > 0),
-                                        overlayAccent
-                                    )
-                                    QuickActionId.EQUALIZER -> Triple(Icons.Rounded.Equalizer, uiState.eqEnabled, overlayAccent)
-                                    QuickActionId.SPEED -> Triple(Icons.Rounded.Speed, uiState.playbackSpeed != 1.0f, overlayAccent)
-                                    QuickActionId.SCREENSHOT -> Triple(Icons.Rounded.CenterFocusStrong, false, overlayAccent)
-                                    QuickActionId.BG_PLAY -> Triple(Icons.Rounded.Headphones, uiState.bgPlayEnabled, overlayAccent)
-                                    QuickActionId.ROTATION -> Triple(Icons.Rounded.ScreenRotation, uiState.isManualPortrait, overlayAccent)
-                                    QuickActionId.LOOP -> Triple(Icons.Rounded.RepeatOne, uiState.loopEnabled, Color(0xFF6B85FF))
-                                }
-                                val label = when (action) {
-                                    QuickActionId.CUSTOMISE -> stringResource(R.string.action_customise_items)
-                                    QuickActionId.SPEED -> stringResource(R.string.action_speed_label)
-                                    else -> quickActionLabel(action, uiState.playbackSpeed)
-                                }
-                                Column(
-                                    modifier = Modifier
-                                        .width(56.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable {
-                                            touchControls()
-                                            when (action) {
-                                                QuickActionId.NIGHT_MODE -> {
-                                                    val nextOn = !uiState.nightModeEnabled
-                                                    playerViewModel.toggleNightMode()
-                                                    showNightSlider = nextOn
-                                                }
-                                                QuickActionId.CUSTOMISE -> onOpenCustomize()
-                                                QuickActionId.SHUFFLE -> playerViewModel.toggleShuffle()
-                                                QuickActionId.MUTE -> playerViewModel.toggleMute()
-                                                QuickActionId.SLEEP_TIMER -> showSleepDialog = true
-                                                QuickActionId.AB_REPEAT -> {
-                                                    when (playerViewModel.onAbRepeatTap()) {
-                                                        "A" -> onShowMessage(
-                                                            resources.getString(
-                                                                R.string.ab_set_a,
-                                                                FormatUtils.formatDuration(playerViewModel.player.currentPosition)
-                                                            )
-                                                        )
-                                                        "AB" -> {
-                                                            val s = playerViewModel.state.value
-                                                            onShowMessage(
-                                                                resources.getString(
-                                                                    R.string.ab_active,
-                                                                    FormatUtils.formatDuration(s.abPointAMs ?: 0L),
-                                                                    FormatUtils.formatDuration(s.abPointBMs ?: 0L)
-                                                                )
-                                                            )
-                                                        }
-                                                        "CLEAR" -> onShowMessage(resources.getString(R.string.ab_cleared))
-                                                    }
-                                                }
-                                                QuickActionId.AUDIO_EFFECT -> showAudioEffectDialog = true
-                                                QuickActionId.EQUALIZER -> showEqualizerSheet = true
-                                                QuickActionId.SPEED -> showSpeedDialog = true
-                                                QuickActionId.SCREENSHOT -> {
-                                                    playerViewModel.captureScreenshot { ok ->
-                                                        onShowMessage(
-                                                            resources.getString(
-                                                                if (ok) R.string.screenshot_saved else R.string.screenshot_failed
-                                                            )
-                                                        )
-                                                    }
-                                                }
-                                                QuickActionId.BG_PLAY -> {
-                                                    val nextOn = !uiState.bgPlayEnabled
-                                                    playerViewModel.toggleBackgroundPlay()
-                                                    onShowMessage(
-                                                        resources.getString(
-                                                            if (nextOn) R.string.bg_play_enabled else R.string.bg_play_disabled
-                                                        )
-                                                    )
-                                                }
-                                                QuickActionId.ROTATION -> playerViewModel.toggleManualRotation()
-                                                QuickActionId.LOOP -> playerViewModel.toggleLoop()
-                                            }
-                                        }
-                                        .padding(vertical = 2.dp)
-                                        .testTag("quick_action_${action.id}"),
-                                    horizontalAlignment = Alignment.CenterHorizontally
+                        ) { expanded ->
+                            if (!expanded) {
+                                // Collapsed Mode: first 5 primary icon-only circles (42.dp) + compact > arrow (34.dp)
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Box(contentAlignment = Alignment.TopEnd) {
+                                    primaryQuickActions.forEach { action ->
+                                        CompactQuickActionCircle(
+                                            action = action,
+                                            uiState = uiState,
+                                            overlayAccent = overlayAccent,
+                                            onClick = { onQuickActionClick(action) }
+                                        )
+                                    }
+                                    if (secondaryQuickActions.isNotEmpty()) {
                                         Box(
                                             modifier = Modifier
                                                 .minimumInteractiveComponentSize()
-                                                .size(44.dp)
+                                                .size(34.dp)
                                                 .clip(CircleShape)
-                                                .background(
-                                                    if (action == QuickActionId.LOOP && active) Color(0xFF5C7CFA).copy(alpha = 0.72f)
-                                                    else if (active) activeTint.copy(alpha = 0.30f)
-                                                    else Color.Black.copy(alpha = 0.46f)
-                                                )
-                                                .border(
-                                                    width = 0.8.dp,
-                                                    color = if (active) activeTint.copy(alpha = 0.85f)
-                                                    else Color.White.copy(alpha = 0.24f),
-                                                    shape = CircleShape
-                                                ),
+                                                .background(Color.Black.copy(alpha = 0.50f))
+                                                .border(0.8.dp, Color.White.copy(alpha = 0.28f), CircleShape)
+                                                .clickable {
+                                                    touchControls()
+                                                    shortcutsExpanded = true
+                                                }
+                                                .testTag("player_shortcuts_expand"),
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            if (action == QuickActionId.SPEED) {
-                                                Text(
-                                                    text = "${FormatUtils.formatSpeed(uiState.playbackSpeed)}X",
-                                                    fontSize = 12.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = if (active) activeTint else Color.White,
-                                                    maxLines = 1
-                                                )
-                                            } else {
-                                                Icon(
-                                                    imageVector = icon,
-                                                    contentDescription = label,
-                                                    tint = if (action == QuickActionId.LOOP && active) Color.White
-                                                    else if (active) activeTint
-                                                    else Color.White.copy(alpha = 0.94f),
-                                                    modifier = Modifier.size(20.dp)
-                                                )
-                                            }
-                                        }
-                                        if (action == QuickActionId.AUDIO_EFFECT && active) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .offset(x = (-2).dp, y = 2.dp)
-                                                    .size(8.dp)
-                                                    .clip(CircleShape)
-                                                    .background(Color(0xFFEF4444))
-                                                    .border(1.dp, Color.White.copy(alpha = 0.75f), CircleShape)
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                                contentDescription = stringResource(R.string.player_expand_shortcuts),
+                                                tint = Color.White,
+                                                modifier = Modifier.size(18.dp)
                                             )
                                         }
                                     }
-                                    Spacer(Modifier.height(3.dp))
-                                    Text(
-                                        text = label,
-                                        fontSize = 9.5.sp,
-                                        lineHeight = 11.sp,
-                                        color = if (active) activeTint else Color.White.copy(alpha = 0.88f),
-                                        textAlign = TextAlign.Center,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                }
+                            } else {
+                                // Expanded Mode: < collapse arrow (34.dp) + remaining icon-only circles (42.dp)
+                                LazyRow(
+                                    contentPadding = PaddingValues(end = 8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    item(key = "collapse_arrow") {
+                                        Box(
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .size(34.dp)
+                                                .clip(CircleShape)
+                                                .background(Color.Black.copy(alpha = 0.50f))
+                                                .border(0.8.dp, Color.White.copy(alpha = 0.28f), CircleShape)
+                                                .clickable {
+                                                    touchControls()
+                                                    shortcutsExpanded = false
+                                                }
+                                                .testTag("player_shortcuts_collapse"),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                                                contentDescription = stringResource(R.string.player_collapse_shortcuts),
+                                                tint = Color.White,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                    items(items = secondaryQuickActions, key = { it.id }) { action ->
+                                        CompactQuickActionCircle(
+                                            action = action,
+                                            uiState = uiState,
+                                            overlayAccent = overlayAccent,
+                                            onClick = { onQuickActionClick(action) }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -906,31 +1070,23 @@ fun VideoPlayerScreen(
                 }
             }
 
-            // === 3. CLEAN BOTTOM PLAYER CONTROLS ===
+            // === 3. CLEAN BOTTOM PLAYER CONTROLS (live Style & Navigation prefs) ===
+            val frameColor = Color(displaySettings.frameColorHex)
+            val primaryCtrlColor = Color(displaySettings.primaryControlColorHex)
+            val secondaryCtrlColor = Color(displaySettings.secondaryControlColorHex)
+            val progressColor = Color(displaySettings.progressBarColorHex)
+
             AnimatedVisibility(
-                visible = controlsVisible && !showRightDrawer,
+                visible = controlsVisible && !showRightDrawer && !showTabbedSettingsPanel,
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier = Modifier.align(Alignment.BottomCenter)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color.Transparent,
-                                    Color.Black.copy(alpha = 0.45f),
-                                    PlayerCinemaBottom
-                                )
-                            )
-                        )
-                        .windowInsetsPadding(WindowInsets.safeDrawing)
-                        .padding(horizontal = 14.dp, vertical = 6.dp)
-                ) {
-                    // Timeline Row: current timestamp | thin cyan/blue slider | total duration
-                    val duration = uiState.durationMs.coerceAtLeast(1L)
-                    val displayPos = if (isScrubbing) scrubPositionMs else uiState.positionMs.coerceIn(0L, duration)
+                val duration = uiState.durationMs.coerceAtLeast(1L)
+                val displayPos = if (isScrubbing) scrubPositionMs else uiState.positionMs.coerceIn(0L, duration)
+                val remainingMs = (duration - displayPos).coerceAtLeast(0L)
+
+                val timelineRow: @Composable () -> Unit = {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
@@ -938,7 +1094,7 @@ fun VideoPlayerScreen(
                         Text(
                             text = FormatUtils.formatDuration(displayPos),
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color.White,
+                            color = primaryCtrlColor,
                             fontWeight = FontWeight.Medium
                         )
                         Slider(
@@ -954,9 +1110,9 @@ fun VideoPlayerScreen(
                             },
                             valueRange = 0f..duration.toFloat(),
                             colors = SliderDefaults.colors(
-                                thumbColor = Color(0xFF4FC3F7),
-                                activeTrackColor = Color(0xFF4FC3F7),
-                                inactiveTrackColor = Color.White.copy(alpha = 0.30f)
+                                thumbColor = if (displaySettings.progressBarStyle == "Flat") Color.Transparent else progressColor,
+                                activeTrackColor = progressColor,
+                                inactiveTrackColor = primaryCtrlColor.copy(alpha = 0.28f)
                             ),
                             modifier = Modifier
                                 .weight(1f)
@@ -965,13 +1121,15 @@ fun VideoPlayerScreen(
                                 .testTag("player_seek_slider")
                         )
                         Text(
-                            text = FormatUtils.formatDuration(uiState.durationMs),
+                            text = if (displaySettings.showRemainingTime) "-${FormatUtils.formatDuration(remainingMs)}"
+                            else FormatUtils.formatDuration(uiState.durationMs),
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.85f)
+                            color = primaryCtrlColor.copy(alpha = 0.85f)
                         )
                     }
+                }
 
-                    // Action Row: Lock far left | Previous, Play/Pause, Next centered | PiP + Aspect Ratio far right
+                val buttonsRow: @Composable () -> Unit = {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
@@ -988,35 +1146,53 @@ fun VideoPlayerScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.Lock,
                                     contentDescription = stringResource(R.string.action_lock),
-                                    tint = Color.White,
+                                    tint = primaryCtrlColor,
                                     modifier = Modifier.size(21.dp)
                                 )
                             }
                         }
 
-                        // Center area: Previous | Play/Pause | Next
+                        // Center area: [Prev] [SkipBack] Play/Pause [SkipFwd] [Next]
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            IconButton(
-                                onClick = { touchControls(); playerViewModel.playPrevious() },
-                                modifier = Modifier.testTag("player_prev_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.SkipPrevious,
-                                    contentDescription = stringResource(R.string.action_previous),
-                                    tint = Color.White,
-                                    modifier = Modifier.size(30.dp)
-                                )
+                            if (displaySettings.showPrevNextButtons) {
+                                IconButton(
+                                    onClick = { touchControls(); playerViewModel.playPrevious() },
+                                    modifier = Modifier.testTag("player_prev_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.SkipPrevious,
+                                        contentDescription = stringResource(R.string.action_previous),
+                                        tint = primaryCtrlColor,
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                }
+                            }
+                            if (displaySettings.showSkipMovingButtons) {
+                                IconButton(
+                                    onClick = {
+                                        touchControls()
+                                        playerViewModel.seekBy(-displaySettings.moveIntervalSec * 1000L)
+                                    },
+                                    modifier = Modifier.testTag("player_skip_back_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Replay10,
+                                        contentDescription = "-${displaySettings.moveIntervalSec}s",
+                                        tint = primaryCtrlColor,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                }
                             }
                             Box(
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
                                     .size(48.dp)
                                     .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.16f))
-                                    .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+                                    .background(secondaryCtrlColor)
+                                    .border(1.dp, primaryCtrlColor.copy(alpha = 0.42f), CircleShape)
                                     .clickable { touchControls(); playerViewModel.togglePlayPause() }
                                     .testTag("player_play_pause_button"),
                                 contentAlignment = Alignment.Center
@@ -1024,20 +1200,38 @@ fun VideoPlayerScreen(
                                 Icon(
                                     imageVector = if (uiState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                     contentDescription = if (uiState.isPlaying) stringResource(R.string.action_pause) else stringResource(R.string.action_play),
-                                    tint = Color.White,
+                                    tint = primaryCtrlColor,
                                     modifier = Modifier.size(30.dp)
                                 )
                             }
-                            IconButton(
-                                onClick = { touchControls(); playerViewModel.playNext() },
-                                modifier = Modifier.testTag("player_next_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.SkipNext,
-                                    contentDescription = stringResource(R.string.action_next),
-                                    tint = Color.White,
-                                    modifier = Modifier.size(30.dp)
-                                )
+                            if (displaySettings.showSkipMovingButtons) {
+                                IconButton(
+                                    onClick = {
+                                        touchControls()
+                                        playerViewModel.seekBy(displaySettings.moveIntervalSec * 1000L)
+                                    },
+                                    modifier = Modifier.testTag("player_skip_fwd_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Forward10,
+                                        contentDescription = "+${displaySettings.moveIntervalSec}s",
+                                        tint = primaryCtrlColor,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                }
+                            }
+                            if (displaySettings.showPrevNextButtons) {
+                                IconButton(
+                                    onClick = { touchControls(); playerViewModel.playNext() },
+                                    modifier = Modifier.testTag("player_next_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.SkipNext,
+                                        contentDescription = stringResource(R.string.action_next),
+                                        tint = primaryCtrlColor,
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                }
                             }
                         }
 
@@ -1054,7 +1248,7 @@ fun VideoPlayerScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.PictureInPictureAlt,
                                     contentDescription = stringResource(R.string.action_pip),
-                                    tint = Color.White,
+                                    tint = primaryCtrlColor,
                                     modifier = Modifier.size(21.dp)
                                 )
                             }
@@ -1070,11 +1264,35 @@ fun VideoPlayerScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.AspectRatio,
                                     contentDescription = stringResource(R.string.action_aspect_ratio),
-                                    tint = Color.White,
+                                    tint = primaryCtrlColor,
                                     modifier = Modifier.size(22.dp)
                                 )
                             }
                         }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.Transparent,
+                                    frameColor.copy(alpha = 0.55f),
+                                    frameColor
+                                )
+                            )
+                        )
+                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                ) {
+                    if (displaySettings.progressBarBelowButtons) {
+                        buttonsRow()
+                        timelineRow()
+                    } else {
+                        timelineRow()
+                        buttonsRow()
                     }
                 }
             }
@@ -1089,7 +1307,10 @@ fun VideoPlayerScreen(
             onDismiss = { showRightDrawer = false; touchControls() },
             onPlayingQueue = { showQueueDialog = true },
             onAspectRatio = { showAspectDialog = true },
-            onDisplaySettings = { showDisplayDialog = true },
+            onDisplaySettings = {
+                tabbedSettingsInitialTab = 0
+                showTabbedSettingsPanel = true
+            },
             onBookmark = { showBookmarkDialog = true },
             onCut = {
                 if (uiState.currentUri.isNotBlank()) {
@@ -1124,7 +1345,10 @@ fun VideoPlayerScreen(
                 }
             },
             onTutorial = { showTutorialDialog = true },
-            onMore = { onOpenCustomize() },
+            onMore = {
+                tabbedSettingsInitialTab = 3
+                showTabbedSettingsPanel = true
+            },
             onToggleVideoDisplay = { displayOn ->
                 val wantAudioOnly = !displayOn
                 if (uiState.isAudioOnly != wantAudioOnly) {
@@ -1134,6 +1358,15 @@ fun VideoPlayerScreen(
             onToggleShortcuts = { visible ->
                 onToggleShortcutsBar(visible)
             }
+        )
+
+        // === 5. TABBED RIGHT-SIDE IN-PLAYER SETTINGS PANEL (Style, Screen, Controls, Navigation, Text, Layout) ===
+        PlayerTabbedSettingsPanel(
+            visible = showTabbedSettingsPanel,
+            settings = displaySettings,
+            initialTab = tabbedSettingsInitialTab,
+            onUpdate = displayPrefsStore::update,
+            onDismiss = { showTabbedSettingsPanel = false; touchControls() }
         )
     }
 
@@ -1285,3 +1518,157 @@ fun VideoPlayerScreen(
         )
     }
 }
+
+@Composable
+private fun CompactQuickActionCircle(
+    action: QuickActionId,
+    uiState: PlayerUiState,
+    overlayAccent: Color,
+    onClick: () -> Unit
+) {
+    val (icon, active, activeTint) = when (action) {
+        QuickActionId.NIGHT_MODE -> Triple(Icons.Rounded.NightlightRound, uiState.nightModeEnabled, overlayAccent)
+        QuickActionId.CUSTOMISE -> Triple(Icons.Rounded.Edit, false, overlayAccent)
+        QuickActionId.SHUFFLE -> Triple(Icons.Rounded.Shuffle, uiState.shuffleEnabled, overlayAccent)
+        QuickActionId.MUTE -> Triple(
+            if (uiState.isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+            uiState.isMuted,
+            overlayAccent
+        )
+        QuickActionId.SLEEP_TIMER -> Triple(
+            Icons.Rounded.Timer,
+            uiState.sleepTimerRemainingSec > 0 || uiState.sleepAtEndOfVideo,
+            overlayAccent
+        )
+        QuickActionId.AB_REPEAT -> Triple(Icons.Rounded.Repeat, uiState.abPointAMs != null, overlayAccent)
+        QuickActionId.AUDIO_EFFECT -> Triple(
+            Icons.Rounded.GraphicEq,
+            uiState.eqEnabled && (uiState.bassBoostStrength > 0 || uiState.loudnessGainMb > 0 || uiState.virtualizerStrength > 0),
+            overlayAccent
+        )
+        QuickActionId.EQUALIZER -> Triple(Icons.Rounded.Equalizer, uiState.eqEnabled, overlayAccent)
+        QuickActionId.SPEED -> Triple(Icons.Rounded.Speed, uiState.playbackSpeed != 1.0f, overlayAccent)
+        QuickActionId.SCREENSHOT -> Triple(Icons.Rounded.CenterFocusStrong, false, overlayAccent)
+        QuickActionId.BG_PLAY -> Triple(Icons.Rounded.Headphones, uiState.bgPlayEnabled, overlayAccent)
+        QuickActionId.ROTATION -> Triple(Icons.Rounded.ScreenRotation, uiState.isManualPortrait, overlayAccent)
+        QuickActionId.LOOP -> Triple(
+            if (uiState.loopEnabled) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+            uiState.loopEnabled,
+            Color(0xFF40C4FF)
+        )
+    }
+    val contentDesc = when (action) {
+        QuickActionId.CUSTOMISE -> stringResource(R.string.action_customise_items)
+        QuickActionId.SPEED -> stringResource(R.string.action_speed_label)
+        else -> quickActionLabel(action, uiState.playbackSpeed)
+    }
+
+    Box(
+        contentAlignment = Alignment.TopEnd,
+        modifier = Modifier.testTag("quick_action_${action.id}")
+    ) {
+        Box(
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .size(42.dp)
+                .clip(CircleShape)
+                .background(
+                    if (action == QuickActionId.LOOP && active) Color(0xFF40C4FF).copy(alpha = 0.38f)
+                    else if (active) activeTint.copy(alpha = 0.30f)
+                    else Color.Black.copy(alpha = 0.48f)
+                )
+                .border(
+                    width = 0.85.dp,
+                    color = if (active) activeTint.copy(alpha = 0.85f)
+                    else Color.White.copy(alpha = 0.25f),
+                    shape = CircleShape
+                )
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center
+        ) {
+            if (action == QuickActionId.SPEED) {
+                Text(
+                    text = "${FormatUtils.formatSpeed(uiState.playbackSpeed)}X",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (active) activeTint else Color.White,
+                    maxLines = 1
+                )
+            } else {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = contentDesc,
+                    tint = if (action == QuickActionId.LOOP && active) Color.White
+                    else if (active) activeTint
+                    else Color.White.copy(alpha = 0.94f),
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+        }
+        if (action == QuickActionId.AUDIO_EFFECT && active) {
+            Box(
+                modifier = Modifier
+                    .offset(x = (-3).dp, y = 3.dp)
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFFEF4444))
+                    .border(1.dp, Color.White.copy(alpha = 0.75f), CircleShape)
+            )
+        }
+    }
+}
+
+@Composable
+private fun MxVerticalGesturePill(
+    progress: Float,
+    percentText: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    tag: String
+) {
+    val skyBlue = Color(0xFF40C4FF)
+    Column(
+        modifier = Modifier
+            .width(42.dp)
+            .clip(RoundedCornerShape(21.dp))
+            .background(Color.Black.copy(alpha = 0.62f))
+            .border(0.9.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(21.dp))
+            .padding(vertical = 10.dp, horizontal = 6.dp)
+            .testTag(tag),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = percentText,
+            fontSize = 9.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color.White,
+            maxLines = 1
+        )
+        Box(
+            modifier = Modifier
+                .width(8.dp)
+                .height(110.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.22f)),
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height((110f * progress.coerceIn(0f, 1f)).dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.verticalGradient(listOf(Color(0xFF80D8FF), skyBlue))
+                    )
+            )
+        }
+        Icon(
+            imageVector = icon,
+            contentDescription = percentText,
+            tint = skyBlue,
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
+

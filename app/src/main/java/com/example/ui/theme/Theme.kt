@@ -8,13 +8,20 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.CustomBgCardStyle
+import com.example.data.CustomThemeStore
+import com.example.data.CustomWallpaperConfig
 import com.example.model.AccentColorOption
 import com.example.model.AppLanguage
 import com.example.model.AppThemePreset
@@ -225,6 +232,64 @@ private val NxShapes = Shapes(
     extraLarge = RoundedCornerShape(28.dp)
 )
 
+fun applyCustomWallpaperTokens(
+    base: NxThemeTokens,
+    cfg: CustomWallpaperConfig
+): NxThemeTokens {
+    if (!cfg.enabled) return base
+    val useDarkText = cfg.resolveUseDarkText()
+    val isGlass = cfg.cardStyle == CustomBgCardStyle.GLASS
+    val op = cfg.cardOpacity.coerceIn(0.20f, 0.85f)
+
+    val surfTop: Color
+    val surfBottom: Color
+    val strongSurf: Color
+    val border: Color
+
+    if (isGlass) {
+        if (useDarkText) {
+            surfTop = Color.White.copy(alpha = op)
+            surfBottom = Color(0xFFEAF5FF).copy(alpha = (op * 0.90f).coerceIn(0.18f, 0.85f))
+            strongSurf = Color(0xFFF6FAFE).copy(alpha = (op + 0.14f).coerceIn(0.42f, 0.94f))
+            border = Color.White.copy(alpha = 0.88f)
+        } else {
+            surfTop = Color(0xFF0F172A).copy(alpha = op)
+            surfBottom = Color(0xFF1E293B).copy(alpha = (op * 0.90f).coerceIn(0.18f, 0.85f))
+            strongSurf = Color(0xFF0F172A).copy(alpha = (op + 0.18f).coerceIn(0.48f, 0.94f))
+            border = Color.White.copy(alpha = 0.32f)
+        }
+    } else {
+        // Normal Mode (Clean Solid Material 3 cards over wallpaper)
+        val solidAlpha = (0.86f + (op - 0.20f) * 0.20f).coerceIn(0.86f, 0.98f)
+        if (useDarkText) {
+            surfTop = Color(0xFFFFFFFF).copy(alpha = solidAlpha)
+            surfBottom = Color(0xFFF8FAFC).copy(alpha = solidAlpha)
+            strongSurf = Color(0xFFFFFFFF)
+            border = Color(0xFFCBD5E1).copy(alpha = 0.70f)
+        } else {
+            surfTop = Color(0xFF1E293B).copy(alpha = solidAlpha)
+            surfBottom = Color(0xFF0F172A).copy(alpha = solidAlpha)
+            strongSurf = Color(0xFF0F172A)
+            border = Color(0xFF475569).copy(alpha = 0.55f)
+        }
+    }
+
+    return base.copy(
+        glassSurfaceTop = surfTop,
+        glassSurfaceBottom = surfBottom,
+        glassStrongSurface = strongSurf,
+        glassBorder = border,
+        isGlass = isGlass,
+        isLight = useDarkText,
+        iconContainerBg = if (useDarkText) Color(0xFFD6ECFA).copy(alpha = if (isGlass) 0.85f else 1f) else Color(0xFF1E88E5).copy(alpha = 0.24f),
+        iconTint = if (useDarkText) Color(0xFF1E88E5) else Color(0xFF40C4FF),
+        navActiveBg = if (useDarkText) Color(0xFFD6ECFA) else Color(0xFF1E88E5).copy(alpha = 0.30f),
+        textPrimary = if (useDarkText) Color(0xFF111827) else Color(0xFFF8FAFC),
+        textSecondary = if (useDarkText) Color(0xFF334155) else Color(0xFFCBD5E1),
+        textTertiary = if (useDarkText) Color(0xFF475569) else Color(0xFF94A3B8)
+    )
+}
+
 @Composable
 fun NXPlayerTheme(
     preset: AppThemePreset = AppThemePreset.CRYSTAL_LIGHT_GLASS,
@@ -232,7 +297,19 @@ fun NXPlayerTheme(
     language: AppLanguage = AppLanguage.ENGLISH,
     content: @Composable () -> Unit
 ) {
-    val tokens = remember(preset, accentOption) { buildThemeTokens(preset, accentOption) }
+    val context = LocalContext.current
+    LaunchedEffect(Unit) {
+        CustomThemeStore.ensureInitialized(context)
+    }
+    val customCfg by CustomThemeStore.config.collectAsStateWithLifecycle()
+    val customBmp by CustomThemeStore.wallpaperBitmap.collectAsStateWithLifecycle()
+
+    val tokens = remember(preset, accentOption, customCfg, customBmp != null) {
+        val base = buildThemeTokens(preset, accentOption)
+        if (customCfg.enabled && customBmp != null) {
+            applyCustomWallpaperTokens(base, customCfg)
+        } else base
+    }
     val colorScheme = remember(tokens) {
         if (tokens.isLight) {
             lightColorScheme(
@@ -242,7 +319,7 @@ fun NXPlayerTheme(
                 onSecondary = Color.White,
                 background = tokens.backgroundBottom,
                 onBackground = tokens.textPrimary,
-                surface = Color.White.copy(alpha = 0.85f),
+                surface = tokens.glassStrongSurface,
                 onSurface = tokens.textPrimary,
                 surfaceVariant = tokens.iconContainerBg,
                 onSurfaceVariant = tokens.textSecondary,

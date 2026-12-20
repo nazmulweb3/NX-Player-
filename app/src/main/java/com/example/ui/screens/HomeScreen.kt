@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
@@ -48,6 +49,7 @@ import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -70,9 +72,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -80,6 +85,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.FolderCardSize
+import com.example.model.FolderIconConfig
 import com.example.model.SortOrder
 import com.example.model.StorageFilter
 import com.example.model.VideoFolder
@@ -111,6 +117,7 @@ fun HomeScreen(
     onMoveFolderToPrivate: (String) -> Unit,
     onRenameFolder: (String, String) -> Unit = { _, _ -> },
     onDeleteFolder: (VideoFolder) -> Unit = {},
+    onCustomizeFolderIcon: (VideoFolder) -> Unit = {},
     onOpenMusic: () -> Unit = {},
     onOpenFileTransfer: () -> Unit = {},
     onOpenStatusSaver: () -> Unit = {},
@@ -138,27 +145,38 @@ fun HomeScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(horizontal = 16.dp, vertical = 0.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Wordmark
+            // Wordmark with custom NX Player launcher logo
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.weight(1f)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(tokens.iconContainerBg)
-                        .border(0.9.dp, if (tokens.isLight) Color.White.copy(alpha = 0.85f) else tokens.accent.copy(alpha = 0.5f), RoundedCornerShape(10.dp)),
+                        .size(32.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .border(
+                            0.8.dp,
+                            if (tokens.isLight) Color.White.copy(alpha = 0.85f) else tokens.accent.copy(alpha = 0.45f),
+                            RoundedCornerShape(9.dp)
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlayCircle,
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_launcher_background),
                         contentDescription = null,
-                        tint = tokens.iconTint,
-                        modifier = Modifier.size(20.dp)
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_launcher_foreground),
+                        contentDescription = stringResource(R.string.app_name),
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .scale(1.38f)
                     )
                 }
                 Spacer(Modifier.width(10.dp))
@@ -307,13 +325,13 @@ fun HomeScreen(
             }
         }
 
+        Spacer(Modifier.height(6.dp))
+
         // Top horizontal filter pills: All Storage | Internal | SD Card
         LazyRow(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth(),
             contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             item(key = "all") {
                 GlassFilterPill(
@@ -344,6 +362,8 @@ fun HomeScreen(
             }
         }
 
+        Spacer(Modifier.height(6.dp))
+
         // Offline Quick-Tools Row (8 shortcuts only + subtle pagination indicator dots)
         HomeQuickToolsRow(
             onOpenMusic = onOpenMusic,
@@ -355,6 +375,8 @@ fun HomeScreen(
             onOpenFileManager = onOpenFileManager,
             onOpenRecycleBin = onOpenRecycleBin
         )
+
+        Spacer(Modifier.height(6.dp))
 
         // Content body
         when {
@@ -396,7 +418,7 @@ fun HomeScreen(
                     contentPadding = PaddingValues(
                         start = 16.dp,
                         end = 16.dp,
-                        top = 6.dp,
+                        top = 0.dp,
                         bottom = bottomPaddingDp.dp
                     ),
                     horizontalArrangement = Arrangement.spacedBy(gridSpacing),
@@ -409,15 +431,22 @@ fun HomeScreen(
                         items = uiState.visibleFolders,
                         key = { it.id }
                     ) { folder ->
+                        val customIconConfig = if (uiState.preferences.applyFolderIconToAll) {
+                            FolderIconConfig(uiState.preferences.folderIconTheme, uiState.preferences.folderIconShape)
+                        } else {
+                            uiState.preferences.customFolderIcons[folder.id]
+                        }
                         FolderGridCard(
                             folder = folder,
                             cardSize = cardSize,
+                            customIconConfig = customIconConfig,
                             isHidden = folder.id in uiState.preferences.hiddenFolderIds,
                             showCount = uiState.preferences.showVideoCounts,
                             showSize = uiState.preferences.showFolderSize,
                             showDate = uiState.preferences.showFolderDate,
                             showBadge = uiState.preferences.showStorageBadges,
                             onClick = { onFolderClick(folder) },
+                            onCustomizeIcon = { onCustomizeFolderIcon(folder) },
                             onRename = { renameTargetFolder = folder },
                             onShare = { ShareHelper.shareMultipleVideos(context, folder.videos.map { it.uriString }, folder.name) },
                             onInfo = { infoTargetFolder = folder },
@@ -439,7 +468,7 @@ fun HomeScreen(
                     contentPadding = PaddingValues(
                         start = 16.dp,
                         end = 16.dp,
-                        top = 4.dp,
+                        top = 0.dp,
                         bottom = bottomPaddingDp.dp
                     ),
                     verticalArrangement = Arrangement.spacedBy(listSpacing),
@@ -451,15 +480,22 @@ fun HomeScreen(
                         items = uiState.visibleFolders,
                         key = { it.id }
                     ) { folder ->
+                        val customIconConfig = if (uiState.preferences.applyFolderIconToAll) {
+                            FolderIconConfig(uiState.preferences.folderIconTheme, uiState.preferences.folderIconShape)
+                        } else {
+                            uiState.preferences.customFolderIcons[folder.id]
+                        }
                         FolderListRow(
                             folder = folder,
                             cardSize = cardSize,
+                            customIconConfig = customIconConfig,
                             isHidden = folder.id in uiState.preferences.hiddenFolderIds,
                             showCount = uiState.preferences.showVideoCounts,
                             showSize = uiState.preferences.showFolderSize,
                             showDate = uiState.preferences.showFolderDate,
                             showBadge = uiState.preferences.showStorageBadges,
                             onClick = { onFolderClick(folder) },
+                            onCustomizeIcon = { onCustomizeFolderIcon(folder) },
                             onRename = { renameTargetFolder = folder },
                             onShare = { ShareHelper.shareMultipleVideos(context, folder.videos.map { it.uriString }, folder.name) },
                             onInfo = { infoTargetFolder = folder },
@@ -687,12 +723,14 @@ private fun buildFolderMetadataLine(
 private fun FolderListRow(
     folder: VideoFolder,
     cardSize: FolderCardSize,
+    customIconConfig: FolderIconConfig?,
     isHidden: Boolean,
     showCount: Boolean,
     showSize: Boolean,
     showDate: Boolean,
     showBadge: Boolean,
     onClick: () -> Unit,
+    onCustomizeIcon: () -> Unit,
     onRename: () -> Unit,
     onShare: () -> Unit,
     onInfo: () -> Unit,
@@ -746,13 +784,23 @@ private fun FolderListRow(
                 .padding(start = 12.dp, end = 4.dp, top = verticalPad, bottom = verticalPad),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            PastelFolderBox(
-                folder = folder,
-                isHidden = isHidden,
-                boxSize = iconBoxSize,
-                iconSize = iconGlyphSize,
-                cornerRadius = iconCorner
-            )
+            if (customIconConfig != null) {
+                CustomFolderIconBadge(
+                    config = customIconConfig,
+                    boxSize = iconBoxSize,
+                    iconSize = iconGlyphSize,
+                    cornerRadius = iconCorner,
+                    isHidden = isHidden
+                )
+            } else {
+                PastelFolderBox(
+                    folder = folder,
+                    isHidden = isHidden,
+                    boxSize = iconBoxSize,
+                    iconSize = iconGlyphSize,
+                    cornerRadius = iconCorner
+                )
+            }
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Row(
@@ -830,6 +878,11 @@ private fun FolderListRow(
                     containerColor = tokens.glassStrongSurface
                 ) {
                     DropdownMenuItem(
+                        leadingIcon = { Icon(Icons.Rounded.Palette, null, tint = tokens.iconTint) },
+                        text = { Text(stringResource(R.string.folder_icon_style_title), color = tokens.textPrimary) },
+                        onClick = { menuExpanded = false; onCustomizeIcon() }
+                    )
+                    DropdownMenuItem(
                         leadingIcon = { Icon(Icons.Rounded.Edit, null, tint = tokens.iconTint) },
                         text = { Text(stringResource(R.string.rename), color = tokens.textPrimary) },
                         onClick = { menuExpanded = false; onRename() }
@@ -885,12 +938,14 @@ private fun FolderListRow(
 private fun FolderGridCard(
     folder: VideoFolder,
     cardSize: FolderCardSize,
+    customIconConfig: FolderIconConfig?,
     isHidden: Boolean,
     showCount: Boolean,
     showSize: Boolean,
     showDate: Boolean,
     showBadge: Boolean,
     onClick: () -> Unit,
+    onCustomizeIcon: () -> Unit,
     onRename: () -> Unit,
     onShare: () -> Unit,
     onInfo: () -> Unit,
@@ -920,14 +975,25 @@ private fun FolderGridCard(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(modifier = Modifier.fillMaxWidth()) {
-                PastelFolderBox(
-                    folder = folder,
-                    isHidden = isHidden,
-                    boxSize = iconBoxSize,
-                    iconSize = iconBoxSize * 0.48f,
-                    cornerRadius = 15.dp,
-                    modifier = Modifier.align(Alignment.Center)
-                )
+                if (customIconConfig != null) {
+                    CustomFolderIconBadge(
+                        config = customIconConfig,
+                        boxSize = iconBoxSize,
+                        iconSize = iconBoxSize * 0.48f,
+                        cornerRadius = 15.dp,
+                        isHidden = isHidden,
+                        modifier = Modifier.align(Alignment.Center)
+                    )
+                } else {
+                    PastelFolderBox(
+                        folder = folder,
+                        isHidden = isHidden,
+                        boxSize = iconBoxSize,
+                        iconSize = iconBoxSize * 0.48f,
+                        cornerRadius = 15.dp,
+                        modifier = Modifier.align(Alignment.Center)
+                    )
+                }
                 Box(modifier = Modifier.align(Alignment.TopEnd)) {
                     IconButton(onClick = { menuExpanded = true }) {
                         Icon(
@@ -942,6 +1008,11 @@ private fun FolderGridCard(
                         onDismissRequest = { menuExpanded = false },
                         containerColor = tokens.glassStrongSurface
                     ) {
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Rounded.Palette, null, tint = tokens.iconTint) },
+                            text = { Text(stringResource(R.string.folder_icon_style_title), color = tokens.textPrimary) },
+                            onClick = { menuExpanded = false; onCustomizeIcon() }
+                        )
                         DropdownMenuItem(
                             leadingIcon = { Icon(Icons.Rounded.Edit, null, tint = tokens.iconTint) },
                             text = { Text(stringResource(R.string.rename), color = tokens.textPrimary) },

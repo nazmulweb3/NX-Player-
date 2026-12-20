@@ -18,6 +18,9 @@ import com.example.model.AutoHideDelay
 import com.example.model.DecoderMode
 import com.example.model.EqPreset
 import com.example.model.FolderCardSize
+import com.example.model.FolderIconConfig
+import com.example.model.FolderIconShape
+import com.example.model.FolderIconTheme
 import com.example.model.PlayerLayoutSize
 import com.example.model.Playlist
 import com.example.model.QuickActionId
@@ -46,6 +49,10 @@ class PreferencesRepository(private val context: Context) {
         val SHOW_HIDDEN_FOLDERS = booleanPreferencesKey("show_hidden_folders")
         val IS_GRID_VIEW = booleanPreferencesKey("is_grid_view")
         val FOLDER_CARD_SIZE = stringPreferencesKey("folder_card_size")
+        val FOLDER_ICON_THEME = stringPreferencesKey("folder_icon_theme")
+        val FOLDER_ICON_SHAPE = stringPreferencesKey("folder_icon_shape")
+        val APPLY_FOLDER_ICON_TO_ALL = booleanPreferencesKey("apply_folder_icon_to_all")
+        val CUSTOM_FOLDER_ICONS_JSON = stringPreferencesKey("custom_folder_icons_json")
         val SORT_ORDER = stringPreferencesKey("sort_order")
         val HIDDEN_FOLDERS = stringSetPreferencesKey("hidden_folders")
         val POPUP_PLAY_ENABLED = booleanPreferencesKey("popup_play_enabled")
@@ -127,6 +134,10 @@ class PreferencesRepository(private val context: Context) {
                 showHiddenFolders = prefs[Keys.SHOW_HIDDEN_FOLDERS] ?: false,
                 isGridView = prefs[Keys.IS_GRID_VIEW] ?: false,
                 folderCardSize = FolderCardSize.fromId(prefs[Keys.FOLDER_CARD_SIZE]),
+                folderIconTheme = FolderIconTheme.fromId(prefs[Keys.FOLDER_ICON_THEME]),
+                folderIconShape = FolderIconShape.fromId(prefs[Keys.FOLDER_ICON_SHAPE]),
+                applyFolderIconToAll = prefs[Keys.APPLY_FOLDER_ICON_TO_ALL] ?: false,
+                customFolderIcons = decodeFolderIcons(prefs[Keys.CUSTOM_FOLDER_ICONS_JSON]),
                 sortOrder = SortOrder.fromId(prefs[Keys.SORT_ORDER]),
                 hiddenFolderIds = prefs[Keys.HIDDEN_FOLDERS] ?: emptySet(),
                 popupPlayEnabled = prefs[Keys.POPUP_PLAY_ENABLED] ?: true,
@@ -208,6 +219,34 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setFolderCardSize(size: FolderCardSize) {
         context.nxDataStore.edit { it[Keys.FOLDER_CARD_SIZE] = size.id }
+    }
+
+    suspend fun setFolderIconTheme(theme: FolderIconTheme) {
+        context.nxDataStore.edit { it[Keys.FOLDER_ICON_THEME] = theme.id }
+    }
+
+    suspend fun setFolderIconShape(shape: FolderIconShape) {
+        context.nxDataStore.edit { it[Keys.FOLDER_ICON_SHAPE] = shape.id }
+    }
+
+    suspend fun setApplyFolderIconToAll(applyAll: Boolean) {
+        context.nxDataStore.edit { it[Keys.APPLY_FOLDER_ICON_TO_ALL] = applyAll }
+    }
+
+    suspend fun applyFolderIconToAllFolders(theme: FolderIconTheme, shape: FolderIconShape) {
+        context.nxDataStore.edit { prefs ->
+            prefs[Keys.FOLDER_ICON_THEME] = theme.id
+            prefs[Keys.FOLDER_ICON_SHAPE] = shape.id
+            prefs[Keys.APPLY_FOLDER_ICON_TO_ALL] = true
+        }
+    }
+
+    suspend fun setCustomFolderIcon(folderId: String, config: FolderIconConfig?) {
+        context.nxDataStore.edit { prefs ->
+            val current = decodeFolderIcons(prefs[Keys.CUSTOM_FOLDER_ICONS_JSON]).toMutableMap()
+            if (config == null) current.remove(folderId) else current[folderId] = config
+            prefs[Keys.CUSTOM_FOLDER_ICONS_JSON] = encodeFolderIcons(current)
+        }
     }
 
     suspend fun setSortOrder(order: SortOrder) {
@@ -604,6 +643,36 @@ class PreferencesRepository(private val context: Context) {
                 result[k] = obj.optString(k, "")
             }
             result.filterValues { it.isNotBlank() }
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun encodeFolderIcons(map: Map<String, FolderIconConfig>): String {
+        val obj = JSONObject()
+        map.forEach { (k, v) ->
+            val item = JSONObject().apply {
+                put("theme", v.theme.id)
+                put("shape", v.shape.id)
+            }
+            obj.put(k, item)
+        }
+        return obj.toString()
+    }
+
+    private fun decodeFolderIcons(json: String?): Map<String, FolderIconConfig> {
+        if (json.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val obj = JSONObject(json)
+            val result = mutableMapOf<String, FolderIconConfig>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val item = obj.optJSONObject(k) ?: continue
+                result[k] = FolderIconConfig(
+                    theme = FolderIconTheme.fromId(item.optString("theme")),
+                    shape = FolderIconShape.fromId(item.optString("shape"))
+                )
+            }
+            result
         }.getOrDefault(emptyMap())
     }
 }

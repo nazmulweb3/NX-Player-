@@ -54,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.ui.theme.LocalNxTheme
 
@@ -130,8 +131,7 @@ fun HomeQuickToolsRow(
 
     Column(
         modifier = modifier
-            .fillMaxWidth()
-            .padding(top = 4.dp, bottom = 6.dp),
+            .fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         LazyRow(
@@ -153,28 +153,29 @@ fun HomeQuickToolsRow(
         }
 
         if (totalPages > 1) {
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(3.dp))
             Row(
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.testTag("home_quick_tools_dots")
             ) {
                 repeat(totalPages) { index ->
                     val selected = index == activePage
                     val dotWidth by animateDpAsState(
-                        targetValue = if (selected) 16.dp else 5.dp,
+                        targetValue = if (selected) 12.dp else 3.5.dp,
                         animationSpec = spring(dampingRatio = 0.8f, stiffness = 420f),
                         label = "dot_width"
                     )
                     val dotColor by animateColorAsState(
-                        targetValue = if (selected) tokens.iconTint
-                        else if (tokens.isLight) Color(0xFF94A3B8).copy(alpha = 0.42f)
+                        targetValue = if (selected) {
+                            if (tokens.isLight) Color(0xFF1E88E5) else tokens.iconTint
+                        } else if (tokens.isLight) Color(0xFF94A3B8).copy(alpha = 0.42f)
                         else tokens.textTertiary.copy(alpha = 0.42f),
                         label = "dot_color"
                     )
                     Box(
                         modifier = Modifier
-                            .height(5.dp)
+                            .height(3.dp)
                             .width(dotWidth)
                             .clip(CircleShape)
                             .background(dotColor, CircleShape)
@@ -209,27 +210,28 @@ private fun QuickToolCircleButton(
     }
     val borderColor = if (tokens.isLight) Color.White.copy(alpha = 0.94f) else tokens.glassBorder
 
+    val oceanBlueTint = if (tokens.isLight) Color(0xFF1E88E5) else tokens.iconTint
+
     Column(
         modifier = modifier
-            .width(68.dp)
-            .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(16.dp))
+            .width(48.dp)
+            .clip(RoundedCornerShape(10.dp))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
-                indication = ripple(color = tokens.iconTint.copy(alpha = 0.2f)),
+                indication = ripple(color = oceanBlueTint.copy(alpha = 0.2f)),
                 onClick = onClick
             )
-            .padding(vertical = 4.dp),
+            .padding(vertical = 1.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         Box(
             modifier = Modifier
-                .size(48.dp)
+                .size(30.dp)
                 .then(
                     if (tokens.isLight) {
                         Modifier.shadow(
-                            elevation = 4.dp,
+                            elevation = 2.dp,
                             shape = CircleShape,
                             ambientColor = tokens.shadowColor,
                             spotColor = tokens.shadowColor
@@ -238,23 +240,25 @@ private fun QuickToolCircleButton(
                 )
                 .clip(CircleShape)
                 .background(circleBrush, CircleShape)
-                .border(1.dp, borderColor, CircleShape),
+                .border(0.8.dp, borderColor, CircleShape),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = tokens.iconTint,
-                modifier = Modifier.size(22.dp)
+                tint = oceanBlueTint,
+                modifier = Modifier.size(14.dp)
             )
         }
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 9.sp,
+                lineHeight = 10.sp
+            ),
+            fontWeight = FontWeight.Medium,
             color = tokens.textPrimary,
-            maxLines = 2,
-            lineHeight = MaterialTheme.typography.labelSmall.lineHeight,
+            maxLines = 1,
             textAlign = TextAlign.Center,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.fillMaxWidth()

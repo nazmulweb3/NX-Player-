@@ -295,4 +295,26 @@
     <string name="folder_size_large">Крупный</string>
     <string name="show_folder_size">Показывать размер</string>
     <string name="show_folder_date">Показывать дату</string>
+    <string name="menu_customize_player_layout">Настройка плеера</string>
+    <string name="folder_icon_style_title">Стиль иконок папок</string>
+    <string name="folder_icon_custom_title">Иконка: %1$s</string>
+    <string name="folder_icon_single_hint">Выберите стеклянную или сплошную иконку</string>
+    <string name="folder_icon_global_hint">Настройте все папки или каждую отдельно</string>
+    <string name="folder_icon_preview_name">Пример папки</string>
+    <string name="folder_style_glass">Стекло</string>
+    <string name="folder_style_solid">Сплошной</string>
+    <string name="folder_icon_apply_all_toggle">Одна иконка для всех папок</string>
+    <string name="folder_icon_apply_all_desc">Заменяет индивидуальные цвета на главной</string>
+    <string name="folder_icon_global_override_notice">Сейчас ко всем папкам применён общий стиль.</string>
+    <string name="turn_off">Выкл</string>
+    <string name="folder_style_glass_header">Стеклянные иконки папок</string>
+    <string name="folder_style_solid_header">Обычные цветные иконки</string>
+    <string name="folder_icon_shape_title">Форма иконки</string>
+    <string name="folder_shape_classic">Классика</string>
+    <string name="folder_shape_media">Медиа</string>
+    <string name="folder_shape_minimal">Минимал</string>
+    <string name="reset_default">Сброс</string>
+    <string name="folder_icon_apply_all_btn">Применить ко всем папкам</string>
+    <string name="player_expand_shortcuts">Ещё ярлыки</string>
+    <string name="player_collapse_shortcuts">Свернуть ярлыки</string>
 </resources>

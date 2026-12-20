@@ -26,8 +26,10 @@ import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.CreateNewFolder
+import androidx.compose.material.icons.outlined.DashboardCustomize
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DeviceHub
+import androidx.compose.material.icons.outlined.FolderSpecial
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MusicNote
@@ -56,6 +58,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.model.AppPreferences
 import com.example.ui.theme.GlassContainer
@@ -74,6 +77,8 @@ fun SettingsScreen(
     onOpenRecycleBin: () -> Unit,
     onOpenStatusSaver: () -> Unit,
     onOpenAppTheme: () -> Unit,
+    onOpenCustomizePlayer: () -> Unit = {},
+    onOpenFolderIconStyle: () -> Unit = {},
     onOpenGeneralSettings: () -> Unit,
     onTogglePopupPlay: (Boolean) -> Unit,
     onOpenLegalHelp: () -> Unit,
@@ -86,8 +91,13 @@ fun SettingsScreen(
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.statusBars)
             .testTag("settings_list"),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = bottomPaddingDp.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 10.dp,
+            bottom = maxOf(bottomPaddingDp, 100).dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item(key = "header") {
             Text(
@@ -99,17 +109,17 @@ fun SettingsScreen(
             )
         }
 
-        // Top 3-Column Frosted Glass Tools Card
+        // Compact Top 3-Column Frosted Glass Tools Card
         item(key = "tools_grid") {
             GlassContainer(
-                shape = RoundedCornerShape(28.dp),
+                shape = RoundedCornerShape(24.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 22.dp),
-                    verticalArrangement = Arrangement.spacedBy(22.dp)
+                        .padding(horizontal = 10.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(modifier = Modifier.fillMaxWidth()) {
                         ToolGridCell(Icons.Outlined.SwapHoriz, stringResource(R.string.tool_file_transfer), onOpenFileTransfer, Modifier.weight(1f).testTag("tool_file_transfer"))
@@ -133,7 +143,7 @@ fun SettingsScreen(
         // Bottom Frosted Glass Menu Card
         item(key = "menu_card") {
             GlassContainer(
-                shape = RoundedCornerShape(28.dp),
+                shape = RoundedCornerShape(26.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
@@ -150,6 +160,21 @@ fun SettingsScreen(
                         trailingValue = themePresetLabel(preferences.themePreset),
                         onClick = onOpenAppTheme,
                         testTag = "menu_app_theme"
+                    )
+                    GlassMenuDivider()
+                    MenuActionRow(
+                        icon = Icons.Outlined.FolderSpecial,
+                        title = stringResource(R.string.folder_icon_style_title),
+                        trailingValue = if (preferences.applyFolderIconToAll) preferences.folderIconTheme.label else null,
+                        onClick = onOpenFolderIconStyle,
+                        testTag = "menu_folder_icon_style"
+                    )
+                    GlassMenuDivider()
+                    MenuActionRow(
+                        icon = Icons.Outlined.DashboardCustomize,
+                        title = stringResource(R.string.menu_customize_player_layout),
+                        onClick = onOpenCustomizePlayer,
+                        testTag = "menu_customize_player_layout"
                     )
                     GlassMenuDivider()
                     MenuActionRow(
@@ -236,24 +261,25 @@ private fun ToolGridCell(
     val tokens = LocalNxTheme.current
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
-            .padding(vertical = 4.dp, horizontal = 4.dp),
+            .padding(vertical = 2.dp, horizontal = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(9.dp)
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         GlowingAquaIconBox(
             icon = icon,
-            boxSize = 54.dp,
-            iconSize = 26.dp,
-            cornerRadius = 16.dp
+            boxSize = 40.dp,
+            iconSize = 20.dp,
+            cornerRadius = 12.dp
         )
         Text(
             text = label,
-            style = MaterialTheme.typography.labelLarge,
+            fontSize = 11.sp,
+            lineHeight = 13.sp,
             fontWeight = FontWeight.SemiBold,
             color = tokens.textPrimary,
-            maxLines = 2,
+            maxLines = 1,
             textAlign = TextAlign.Center,
             overflow = TextOverflow.Ellipsis
         )

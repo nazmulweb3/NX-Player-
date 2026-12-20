@@ -212,17 +212,34 @@ fun PlayerRightGlassDrawer(
                             label = stringResource(R.string.drawer_favourite),
                             active = isFavorite,
                             activeTint = Color(0xFFFF6B8B),
+                            showPinkDot = true,
                             onClick = onToggleFavourite,
                             modifier = Modifier.weight(1f),
                             tag = "drawer_favourite"
                         )
-                        DrawerGridItem(Icons.AutoMirrored.Rounded.PlaylistAdd, stringResource(R.string.add_to_playlist), false, { onDismiss(); onAddToPlaylist() }, Modifier.weight(1f), "drawer_playlist")
+                        DrawerGridItem(
+                            icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                            label = stringResource(R.string.add_to_playlist),
+                            active = false,
+                            showPinkDot = true,
+                            onClick = { onDismiss(); onAddToPlaylist() },
+                            modifier = Modifier.weight(1f),
+                            tag = "drawer_playlist"
+                        )
                         DrawerGridItem(Icons.Rounded.Info, stringResource(R.string.drawer_information), false, { onDismiss(); onInformation() }, Modifier.weight(1f), "drawer_info")
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         DrawerGridItem(Icons.Rounded.Share, stringResource(R.string.action_share), false, { onDismiss(); onShare() }, Modifier.weight(1f), "drawer_share")
                         DrawerGridItem(Icons.Rounded.HelpOutline, stringResource(R.string.drawer_tutorial), false, { onDismiss(); onTutorial() }, Modifier.weight(1f), "drawer_tutorial")
-                        DrawerGridItem(Icons.Rounded.MoreHoriz, stringResource(R.string.drawer_more), false, { onDismiss(); onMore() }, Modifier.weight(1f), "drawer_more")
+                        DrawerGridItem(
+                            icon = Icons.Rounded.MoreHoriz,
+                            label = stringResource(R.string.drawer_more),
+                            active = false,
+                            showChevron = true,
+                            onClick = { onDismiss(); onMore() },
+                            modifier = Modifier.weight(1f),
+                            tag = "drawer_more"
+                        )
                         Spacer(Modifier.weight(1f))
                     }
                 }
@@ -261,7 +278,9 @@ private fun DrawerGridItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     tag: String,
-    activeTint: Color = SoftBlueAccent
+    activeTint: Color = SoftBlueAccent,
+    showPinkDot: Boolean = false,
+    showChevron: Boolean = false
 ) {
     Column(
         modifier = modifier
@@ -271,28 +290,39 @@ private fun DrawerGridItem(
             .testTag(tag),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Box(
-            modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(if (active) activeTint.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.10f))
-                .border(
-                    0.8.dp,
-                    if (active) activeTint.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.18f),
-                    CircleShape
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = if (active) activeTint else Color.White,
-                modifier = Modifier.size(19.dp)
-            )
+        Box(contentAlignment = Alignment.TopEnd) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(if (active) activeTint.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.10f))
+                    .border(
+                        0.8.dp,
+                        if (active) activeTint.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.18f),
+                        CircleShape
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = if (active) activeTint else Color.White,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+            if (showPinkDot) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFFFF4081))
+                        .border(1.dp, Color.White.copy(alpha = 0.85f), CircleShape)
+                )
+            }
         }
         Spacer(Modifier.height(4.dp))
         Text(
-            text = label,
+            text = if (showChevron) "$label ›" else label,
             color = Color.White.copy(alpha = 0.90f),
             fontSize = 10.sp,
             lineHeight = 12.sp,

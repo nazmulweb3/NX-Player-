@@ -295,4 +295,26 @@
     <string name="folder_size_large">كبير</string>
     <string name="show_folder_size">إظهار حجم الملف</string>
     <string name="show_folder_date">إظهار التاريخ</string>
+    <string name="menu_customize_player_layout">تخصيص تخطيط المشغل</string>
+    <string name="folder_icon_style_title">نمط أيقونة المجلد</string>
+    <string name="folder_icon_custom_title">أيقونة %1$s</string>
+    <string name="folder_icon_single_hint">اختر أيقونة زجاجية أو صلبة لهذا المجلد</string>
+    <string name="folder_icon_global_hint">خصّص جميع أيقونات المجلدات أو كل مجلد على حدة</string>
+    <string name="folder_icon_preview_name">مجلد تجريبي</string>
+    <string name="folder_style_glass">زجاجي</string>
+    <string name="folder_style_solid">صلب</string>
+    <string name="folder_icon_apply_all_toggle">تطبيق نفس الأيقونة على الكل</string>
+    <string name="folder_icon_apply_all_desc">يتجاوز ألوان المجلدات الفردية في الرئيسية</string>
+    <string name="folder_icon_global_override_notice">النمط العام مطبّق حاليًا على جميع المجلدات.</string>
+    <string name="turn_off">إيقاف</string>
+    <string name="folder_style_glass_header">أيقونات مجلدات زجاجية</string>
+    <string name="folder_style_solid_header">أيقونات مجلدات بلون صلب</string>
+    <string name="folder_icon_shape_title">شكل الأيقونة</string>
+    <string name="folder_shape_classic">كلاسيكي</string>
+    <string name="folder_shape_media">وسائط</string>
+    <string name="folder_shape_minimal">بسيط</string>
+    <string name="reset_default">إعادة تعيين</string>
+    <string name="folder_icon_apply_all_btn">تطبيق على جميع المجلدات</string>
+    <string name="player_expand_shortcuts">المزيد من الاختصارات</string>
+    <string name="player_collapse_shortcuts">إظهار اختصارات أقل</string>
 </resources>
