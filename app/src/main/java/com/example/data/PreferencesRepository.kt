@@ -37,6 +37,10 @@ private val Context.nxDataStore: DataStore<Preferences> by preferencesDataStore(
 
 class PreferencesRepository(private val context: Context) {
 
+    private val vaultPrefs by lazy {
+        context.getSharedPreferences("nx_private_vault", Context.MODE_PRIVATE)
+    }
+
     private object Keys {
         val THEME_PRESET = stringPreferencesKey("theme_preset")
         val ACCENT_COLOR = stringPreferencesKey("accent_color")
@@ -167,9 +171,14 @@ class PreferencesRepository(private val context: Context) {
                 bassBoostStrength = prefs[Keys.BASS_BOOST] ?: 0,
                 loudnessGainMb = prefs[Keys.LOUDNESS_GAIN] ?: 0,
                 virtualizerStrength = prefs[Keys.VIRTUALIZER_STRENGTH] ?: 0,
-                privatePinHash = prefs[Keys.PRIVATE_PIN_HASH],
-                privateFolderIds = prefs[Keys.PRIVATE_FOLDERS] ?: emptySet(),
-                privateVideoUris = prefs[Keys.PRIVATE_VIDEOS] ?: emptySet(),
+                privatePinHash = prefs[Keys.PRIVATE_PIN_HASH]
+                    ?: runCatching { vaultPrefs.getString("pin_hash", null) }.getOrNull(),
+                privateFolderIds = prefs[Keys.PRIVATE_FOLDERS]
+                    ?: runCatching { vaultPrefs.getStringSet("locked_folders", emptySet())?.toSet() }.getOrNull()
+                    ?: emptySet(),
+                privateVideoUris = prefs[Keys.PRIVATE_VIDEOS]
+                    ?: runCatching { vaultPrefs.getStringSet("locked_videos", emptySet())?.toSet() }.getOrNull()
+                    ?: emptySet(),
                 favoriteVideoUris = prefs[Keys.FAVORITE_VIDEOS] ?: emptySet(),
                 bookmarks = decodeBookmarks(prefs[Keys.BOOKMARKS_JSON]),
                 playlists = decodePlaylists(prefs[Keys.PLAYLISTS_JSON]),
@@ -478,33 +487,74 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun setPrivatePin(pin: String?) {
+        val hashed = if (pin.isNullOrBlank()) null else hashPin(pin)
+        runCatching {
+            vaultPrefs.edit().apply {
+                if (hashed == null) remove("pin_hash") else putString("pin_hash", hashed)
+                apply()
+            }
+        }
         context.nxDataStore.edit { prefs ->
-            if (pin.isNullOrBlank()) {
+            if (hashed == null) {
                 prefs.remove(Keys.PRIVATE_PIN_HASH)
             } else {
-                prefs[Keys.PRIVATE_PIN_HASH] = hashPin(pin)
+                prefs[Keys.PRIVATE_PIN_HASH] = hashed
             }
         }
     }
 
     fun verifyPin(pin: String, storedHash: String?): Boolean {
-        if (storedHash.isNullOrBlank()) return false
-        return hashPin(pin) == storedHash
+        val candidate = storedHash ?: runCatching { vaultPrefs.getString("pin_hash", null) }.getOrNull()
+        if (candidate.isNullOrBlank()) return false
+        return hashPin(pin) == candidate
     }
 
     suspend fun togglePrivateFolder(folderId: String) {
+        var updated: Set<String> = emptySet()
         context.nxDataStore.edit { prefs ->
             val current = prefs[Keys.PRIVATE_FOLDERS]?.toMutableSet() ?: mutableSetOf()
             if (!current.add(folderId)) current.remove(folderId)
-            prefs[Keys.PRIVATE_FOLDERS] = current
+            updated = current.toSet()
+            prefs[Keys.PRIVATE_FOLDERS] = updated
+        }
+        runCatching {
+            vaultPrefs.edit().putStringSet("locked_folders", HashSet(updated)).apply()
         }
     }
 
     suspend fun togglePrivateVideo(videoUri: String) {
+        var updated: Set<String> = emptySet()
         context.nxDataStore.edit { prefs ->
             val current = prefs[Keys.PRIVATE_VIDEOS]?.toMutableSet() ?: mutableSetOf()
             if (!current.add(videoUri)) current.remove(videoUri)
-            prefs[Keys.PRIVATE_VIDEOS] = current
+            updated = current.toSet()
+            prefs[Keys.PRIVATE_VIDEOS] = updated
+        }
+        runCatching {
+            vaultPrefs.edit().putStringSet("locked_videos", HashSet(updated)).apply()
+        }
+    }
+
+    suspend fun lockPrivateItems(folderIds: Set<String>, videoUris: Set<String>) {
+        if (folderIds.isEmpty() && videoUris.isEmpty()) return
+        var updatedFolders: Set<String> = emptySet()
+        var updatedVideos: Set<String> = emptySet()
+        context.nxDataStore.edit { prefs ->
+            val folders = prefs[Keys.PRIVATE_FOLDERS]?.toMutableSet() ?: mutableSetOf()
+            folders.addAll(folderIds)
+            updatedFolders = folders.toSet()
+            prefs[Keys.PRIVATE_FOLDERS] = updatedFolders
+
+            val videos = prefs[Keys.PRIVATE_VIDEOS]?.toMutableSet() ?: mutableSetOf()
+            videos.addAll(videoUris)
+            updatedVideos = videos.toSet()
+            prefs[Keys.PRIVATE_VIDEOS] = updatedVideos
+        }
+        runCatching {
+            vaultPrefs.edit()
+                .putStringSet("locked_folders", HashSet(updatedFolders))
+                .putStringSet("locked_videos", HashSet(updatedVideos))
+                .apply()
         }
     }
 

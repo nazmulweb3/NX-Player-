@@ -46,14 +46,16 @@ data class MainUiState(
     val privateVideos: List<VideoItem> = emptyList(),
     val privateFolders: List<VideoFolder> = emptyList(),
     val recycleBinVideos: List<VideoItem> = emptyList(),
-    val publicVideos: List<VideoItem> = emptyList()
+    val publicVideos: List<VideoItem> = emptyList(),
+    val publicFolders: List<VideoFolder> = emptyList(),
+    val foldersById: Map<String, VideoFolder> = emptyMap()
 ) {
     fun findVideoByUri(uri: String): VideoItem? =
         allVideos.firstOrNull { it.uriString == uri }
             ?: externalVideos.firstOrNull { it.uriString == uri }
 
     fun findFolderById(folderId: String): VideoFolder? =
-        allFolders.firstOrNull { it.id == folderId }?.let { folder ->
+        (foldersById[folderId] ?: allFolders.firstOrNull { it.id == folderId })?.let { folder ->
             val unlocked = folder.videos.filter {
                 it.uriString !in preferences.privateVideoUris &&
                     it.uriString !in preferences.recycleBinUris &&
@@ -89,6 +91,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
     init {
+        // Hydrate cached folders immediately on IO so cold start shows folders with 0ms wait
+        viewModelScope.launch {
+            val cached = runCatching { scannerRepo.loadPersistentCache() }.getOrNull()
+            if (cached != null && _folders.value.isEmpty()) {
+                _folders.value = cached.folders
+                _videos.value = cached.allVideos
+            }
+        }
         viewModelScope.launch {
             combine(
                 combine(_isScanning, _hasPermission, _storageFilter, _searchQuery) { s, p, f, q ->
@@ -170,6 +180,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         it.uriString !in prefs.recycleBinUris
                 }
 
+                val pubFlds = allFolders.filter { it.id !in prefs.privateFolderIds }
+                val foldersMap = allFolders.associateBy { it.id }
+
                 MainUiState(
                     isScanning = a.a,
                     hasPermission = a.b,
@@ -184,7 +197,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     privateVideos = privateVids,
                     privateFolders = privateFlds,
                     recycleBinVideos = binVids,
-                    publicVideos = pubVids
+                    publicVideos = pubVids,
+                    publicFolders = pubFlds,
+                    foldersById = foldersMap
                 )
             }
                 .flowOn(Dispatchers.Default)
@@ -198,7 +213,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val changed = _hasPermission.value != granted
         _hasPermission.value = granted
         if (granted && (changed || _folders.value.isEmpty())) {
-            scanStorage(forceRefresh = false)
+            scanStorage(forceRefresh = true)
         }
     }
 
@@ -207,15 +222,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (forceRefresh) com.example.util.VideoThumbnailCache.clearFailed()
         viewModelScope.launch {
             _isScanning.value = true
-            val result = scannerRepo.scanDeviceVideos(forceRefresh = forceRefresh)
-            _folders.value = result.folders
-            _videos.value = result.allVideos
+            runCatching {
+                val result = scannerRepo.scanDeviceVideos(forceRefresh = forceRefresh)
+                _folders.value = result.folders
+                _videos.value = result.allVideos
+            }
             _isScanning.value = false
         }
     }
 
     suspend fun resolvePickedUri(uri: Uri): VideoItem {
-        val item = scannerRepo.resolveSingleUri(uri)
+        val item = runCatching { scannerRepo.resolveSingleUri(uri) }.getOrElse {
+            VideoItem(
+                id = uri.toString().hashCode().toLong(),
+                uriString = uri.toString(),
+                title = uri.lastPathSegment?.substringBeforeLast('.') ?: "Video",
+                displayName = uri.lastPathSegment ?: "Video",
+                folderId = "external_pick",
+                folderName = "Opened Files",
+                path = uri.path ?: "",
+                durationMs = 0L,
+                sizeBytes = 0L,
+                width = 0,
+                height = 0,
+                dateAddedSec = System.currentTimeMillis() / 1000L,
+                mimeType = "video/*",
+                storageType = StorageType.INTERNAL
+            )
+        }
         _externalVideos.value = (_externalVideos.value + item).distinctBy { it.uriString }
         return item
     }
@@ -492,6 +526,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return ok
     }
 
+    fun unlockPrivateWithBiometric() {
+        _isPrivateUnlocked.value = true
+    }
+
     fun lockPrivateFolder() {
         _isPrivateUnlocked.value = false
     }
@@ -502,5 +540,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun togglePrivateVideo(videoUri: String) = viewModelScope.launch {
         preferencesRepo.togglePrivateVideo(videoUri)
+    }
+
+    fun lockPrivateItems(folderIds: Set<String>, videoUris: Set<String>) = viewModelScope.launch {
+        preferencesRepo.lockPrivateItems(folderIds, videoUris)
     }
 }

@@ -346,4 +346,5 @@ sealed class AppDestination {
     data object Playlists : AppDestination()
     data object PrivateFolder : AppDestination()
     data object MusicPlayer : AppDestination()
+    data object Transfer : AppDestination()
 }

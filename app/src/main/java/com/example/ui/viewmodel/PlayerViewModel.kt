@@ -95,9 +95,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             _state.update { it.copy(isPlaying = isPlaying) }
-            if (isPlaying && player.audioSessionId != 0) {
-                MediaPlaybackService.audioEffectsManager.attachToSession(player.audioSessionId)
-                applyAudioEffectsToEngine()
+            if (isPlaying && !MediaPlaybackService.isMusicModeActive) {
+                val sid = runCatching { player.audioSessionId }.getOrDefault(0)
+                if (sid != 0) {
+                    runCatching {
+                        MediaPlaybackService.audioDspEngine.release()
+                        MediaPlaybackService.audioEffectsManager.attachToSession(sid)
+                        applyAudioEffectsToEngine()
+                    }
+                }
             }
         }
 
@@ -124,9 +130,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         override fun onAudioSessionIdChanged(audioSessionId: Int) {
-            if (audioSessionId != 0) {
-                MediaPlaybackService.audioEffectsManager.attachToSession(audioSessionId)
-                applyAudioEffectsToEngine()
+            if (!MediaPlaybackService.isMusicModeActive && audioSessionId != 0) {
+                runCatching {
+                    MediaPlaybackService.audioDspEngine.release()
+                    MediaPlaybackService.audioEffectsManager.attachToSession(audioSessionId)
+                    applyAudioEffectsToEngine()
+                }
             }
         }
 
@@ -205,6 +214,18 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    /**
+     * Pre-warms audio/playback state asynchronously after frame 1 paints
+     * so tapping any video begins playback immediately.
+     */
+    fun preWarmPlaybackEngine() {
+        viewModelScope.launch {
+            runCatching {
+                MediaPlaybackService.getOrCreatePlayer(getApplication())
+            }
+        }
+    }
+
     fun openQueue(
         queue: List<VideoItem>,
         startUri: String,
@@ -215,30 +236,37 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val current = queue[startIdx]
 
         // If already playing this exact item, just sync UI mode without restarting
-        val alreadySame = player.currentMediaItem?.mediaId == current.uriString && player.mediaItemCount > 0
+        val alreadySame = runCatching {
+            player.currentMediaItem?.mediaId == current.uriString && player.mediaItemCount > 0
+        }.getOrDefault(false)
         if (!alreadySame) {
-            val mediaItems = queue.map { buildMediaItem(it) }
-            player.setMediaItems(mediaItems, startIdx, 0L)
-            player.prepare()
+            runCatching {
+                val mediaItems = queue.map { buildMediaItem(it) }
+                player.setMediaItems(mediaItems, startIdx, 0L)
+                player.prepare()
+            }
             // Restore saved resume position if available
             viewModelScope.launch {
-                val prefs = prefsRepo.preferencesFlow.first()
-                val savedPos = prefs.resumePositions[current.uriString] ?: 0L
-                val dur = current.durationMs
-                if (savedPos > 3000L && (dur <= 0L || savedPos < dur - 5000L)) {
-                    player.seekTo(savedPos)
+                runCatching {
+                    val prefs = prefsRepo.preferencesFlow.first()
+                    val savedPos = prefs.resumePositions[current.uriString] ?: 0L
+                    val dur = current.durationMs
+                    if (savedPos > 3000L && (dur <= 0L || savedPos < dur - 5000L)) {
+                        player.seekTo(savedPos)
+                    }
                 }
             }
         }
 
-        player.playWhenReady = true
+        runCatching { MediaPlaybackService.audioDspEngine.release() }
+        runCatching { player.playWhenReady = true }
         MediaPlaybackService.isMusicModeActive = false
         MediaPlaybackService.isAudioOnlyActive = audioOnly
         if (!alreadySame) {
-            player.repeatMode = Player.REPEAT_MODE_OFF
+            runCatching { player.repeatMode = Player.REPEAT_MODE_OFF }
         }
-        val currentLoopOne = player.repeatMode == Player.REPEAT_MODE_ONE
-        startPlaybackServiceIfNeeded()
+        val currentLoopOne = runCatching { player.repeatMode == Player.REPEAT_MODE_ONE }.getOrDefault(false)
+        runCatching { startPlaybackServiceIfNeeded() }
 
         _state.update {
             it.copy(
@@ -595,25 +623,28 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun applyAudioEffectsToEngine() {
         val s = _state.value
-        MediaPlaybackService.audioEffectsManager.applySettings(
-            enabled = s.eqEnabled,
-            bands = s.eqBands,
-            bassStrength = s.bassBoostStrength,
-            loudnessGainMb = s.loudnessGainMb,
-            virtualizerStrength = s.virtualizerStrength
-        )
+        runCatching {
+            MediaPlaybackService.audioEffectsManager.applySettings(
+                enabled = s.eqEnabled,
+                bands = s.eqBands,
+                bassStrength = s.bassBoostStrength,
+                loudnessGainMb = s.loudnessGainMb,
+                virtualizerStrength = s.virtualizerStrength
+            )
+        }
     }
 
     fun onExitPlayerScreen() {
         val currentUri = _state.value.currentUri
-        val pos = player.currentPosition
+        val pos = runCatching { player.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
         if (currentUri.isNotBlank()) {
             viewModelScope.launch { prefsRepo.saveResumePosition(currentUri, pos) }
         }
         if (!_state.value.bgPlayEnabled && !_state.value.isAudioOnly) {
-            player.pause()
+            runCatching { player.pause() }
+            runCatching { MediaPlaybackService.audioEffectsManager.release() }
             _state.update { it.copy(hasActiveSession = false) }
-        } else if (player.isPlaying) {
+        } else if (runCatching { player.isPlaying }.getOrDefault(false)) {
             _state.update { it.copy(hasActiveSession = true) }
         }
     }

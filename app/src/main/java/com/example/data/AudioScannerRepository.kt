@@ -193,19 +193,22 @@ object AudioScannerRepository {
         var year = 0
 
         val retriever = MediaMetadataRetriever()
-        runCatching {
-            retriever.setDataSource(context, uri)
-            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)?.takeIf { it.isNotBlank() }?.let { title = it }
-            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)?.takeIf { it.isNotBlank() }?.let { artist = it }
-            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)?.takeIf { it.isNotBlank() }?.let { album = it }
-            durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-            bitrateKbps = (retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toIntOrNull() ?: 0) / 1000
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                sampleRateHz = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_SAMPLERATE)?.toIntOrNull() ?: 0
+        try {
+            runCatching {
+                retriever.setDataSource(context, uri)
+                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)?.takeIf { it.isNotBlank() }?.let { title = it }
+                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)?.takeIf { it.isNotBlank() }?.let { artist = it }
+                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)?.takeIf { it.isNotBlank() }?.let { album = it }
+                durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                bitrateKbps = (retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toIntOrNull() ?: 0) / 1000
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    sampleRateHz = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_SAMPLERATE)?.toIntOrNull() ?: 0
+                }
+                year = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_YEAR)?.toIntOrNull() ?: 0
             }
-            year = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_YEAR)?.toIntOrNull() ?: 0
+        } finally {
+            runCatching { retriever.release() }
         }
-        runCatching { retriever.release() }
 
         AudioTrack(
             id = uri.toString().hashCode().toLong(),
@@ -235,39 +238,45 @@ object AudioScannerRepository {
         var year = track.year
 
         val retriever = MediaMetadataRetriever()
-        runCatching {
-            retriever.setDataSource(context, uri)
-            val br = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toIntOrNull()
-            if (br != null && br > 0) bitrate = br / 1000
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val sr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_SAMPLERATE)?.toIntOrNull()
-                if (sr != null && sr > 0) sampleRate = sr
+        try {
+            runCatching {
+                retriever.setDataSource(context, uri)
+                val br = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toIntOrNull()
+                if (br != null && br > 0) bitrate = br / 1000
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val sr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_SAMPLERATE)?.toIntOrNull()
+                    if (sr != null && sr > 0) sampleRate = sr
+                }
+                if (year == 0) {
+                    year = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_YEAR)?.toIntOrNull() ?: 0
+                }
             }
-            if (year == 0) {
-                year = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_YEAR)?.toIntOrNull() ?: 0
-            }
+        } finally {
+            runCatching { retriever.release() }
         }
-        runCatching { retriever.release() }
 
         if (sampleRate == 0) {
             val extractor = MediaExtractor()
-            runCatching {
-                extractor.setDataSource(context, uri, null)
-                for (i in 0 until extractor.trackCount) {
-                    val format = extractor.getTrackFormat(i)
-                    val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
-                    if (mime.startsWith("audio/")) {
-                        if (format.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
-                            sampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            try {
+                runCatching {
+                    extractor.setDataSource(context, uri, null)
+                    for (i in 0 until extractor.trackCount) {
+                        val format = extractor.getTrackFormat(i)
+                        val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
+                        if (mime.startsWith("audio/")) {
+                            if (format.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                                sampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                            }
+                            if (bitrate == 0 && format.containsKey(MediaFormat.KEY_BIT_RATE)) {
+                                bitrate = format.getInteger(MediaFormat.KEY_BIT_RATE) / 1000
+                            }
+                            break
                         }
-                        if (bitrate == 0 && format.containsKey(MediaFormat.KEY_BIT_RATE)) {
-                            bitrate = format.getInteger(MediaFormat.KEY_BIT_RATE) / 1000
-                        }
-                        break
                     }
                 }
+            } finally {
+                runCatching { extractor.release() }
             }
-            runCatching { extractor.release() }
         }
 
         track.copy(bitrateKbps = bitrate, sampleRateHz = sampleRate, year = year)
@@ -307,23 +316,26 @@ object AudioArtworkLoader {
         // 2. Fallback: embedded ID3/FLAC artwork via MediaMetadataRetriever
         if (bitmap == null) {
             val retriever = MediaMetadataRetriever()
-            bitmap = runCatching {
-                retriever.setDataSource(context, Uri.parse(trackUri))
-                val artBytes = retriever.embeddedPicture ?: return@runCatching null
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeByteArray(artBytes, 0, artBytes.size, bounds)
-                var sample = 1
-                while (bounds.outWidth / sample > sizePx * 2 || bounds.outHeight / sample > sizePx * 2) {
-                    sample *= 2
-                }
-                BitmapFactory.decodeByteArray(
-                    artBytes,
-                    0,
-                    artBytes.size,
-                    BitmapFactory.Options().apply { inSampleSize = sample }
-                )
-            }.getOrNull()
-            runCatching { retriever.release() }
+            try {
+                bitmap = runCatching {
+                    retriever.setDataSource(context, Uri.parse(trackUri))
+                    val artBytes = retriever.embeddedPicture ?: return@runCatching null
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(artBytes, 0, artBytes.size, bounds)
+                    var sample = 1
+                    while (bounds.outWidth / sample > sizePx * 2 || bounds.outHeight / sample > sizePx * 2) {
+                        sample *= 2
+                    }
+                    BitmapFactory.decodeByteArray(
+                        artBytes,
+                        0,
+                        artBytes.size,
+                        BitmapFactory.Options().apply { inSampleSize = sample }
+                    )
+                }.getOrNull()
+            } finally {
+                runCatching { retriever.release() }
+            }
         }
 
         if (bitmap != null) {

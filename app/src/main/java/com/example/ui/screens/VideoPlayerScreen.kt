@@ -30,6 +30,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -105,6 +106,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -141,10 +143,13 @@ import com.example.ui.theme.PlayerGlassIconButton
 import com.example.ui.theme.WarmAmber
 import com.example.ui.viewmodel.PlayerUiState
 import com.example.ui.viewmodel.PlayerViewModel
+import com.example.service.MediaPlaybackService
 import com.example.util.FormatUtils
 import com.example.util.ShareHelper
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private val PlayerSoftBlue = Color(0xFF64B5F6)
 private val PlayerCinemaTop = Color(0xCC060C16)
@@ -171,7 +176,7 @@ fun VideoPlayerScreen(
     val activity = context as? Activity
     val view = LocalView.current
     val tokens = LocalNxTheme.current
-    val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+    val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
 
     var controlsVisible by remember { mutableStateOf(true) }
     var lastInteractionMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -208,15 +213,27 @@ fun VideoPlayerScreen(
     var showBrightnessPill by remember { mutableStateOf(false) }
     var showVolumePill by remember { mutableStateOf(false) }
     var currentVolumeRatio by remember {
-        val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-        mutableFloatStateOf(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / max)
+        val ratio = runCatching {
+            val am = audioManager ?: return@runCatching 0.5f
+            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            am.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / max
+        }.getOrDefault(0.5f)
+        mutableFloatStateOf(ratio)
     }
     var kidsTouchEffectPos by remember { mutableStateOf<Pair<Float, Float>?>(null) }
 
-    // Pinch-to-zoom & pan state
+    // Pinch-to-zoom & pan state (50% to 300%)
     var videoScale by remember { mutableFloatStateOf(1f) }
     var videoOffsetX by remember { mutableFloatStateOf(0f) }
     var videoOffsetY by remember { mutableFloatStateOf(0f) }
+
+    // Sleek center Aspect Ratio / Resize floating pill badge state (fades out after 1.5s)
+    var aspectBadgeText by remember { mutableStateOf<String?>(null) }
+    var aspectBadgeTrigger by remember { mutableLongStateOf(0L) }
+
+    // Held PlayerView reference so surface is cleanly detached on exit
+    var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
+    val latestBgPlay by rememberUpdatedState(uiState.bgPlayEnabled)
 
     // Gesture overlay state (for horizontal seek & double-tap only)
     var gestureLabel by remember { mutableStateOf<String?>(null) }
@@ -235,39 +252,60 @@ fun VideoPlayerScreen(
         }
     }
 
+    // Cleanly detach PlayerView and release video AudioEffect when leaving player screen
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching {
+                playerViewRef?.player = null
+                playerViewRef = null
+            }
+            if (!latestBgPlay && !MediaPlaybackService.isMusicModeActive) {
+                runCatching { MediaPlaybackService.audioEffectsManager.release() }
+            }
+        }
+    }
+
     // Orientation, notch cutout, keepScreenOn, and immersive system bars
     DisposableEffect(activity, uiState.isManualPortrait, displaySettings.orientationMode, displaySettings.fullscreenNotchCutout, displaySettings.keepScreenOn) {
-        val originalOrientation = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-        activity?.requestedOrientation = when {
-            uiState.isManualPortrait || displaySettings.orientationMode == "Portrait" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-            displaySettings.orientationMode == "Auto Rotation" -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
-            else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        val originalOrientation = runCatching {
+            activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }.getOrDefault(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED)
+        runCatching {
+            activity?.requestedOrientation = when {
+                uiState.isManualPortrait || displaySettings.orientationMode == "Portrait" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                displaySettings.orientationMode == "Auto Rotation" -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+                else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            }
         }
         val window = activity?.window
         if (window != null) {
-            if (displaySettings.keepScreenOn) {
-                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            } else {
-                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                val lp = window.attributes
-                lp.layoutInDisplayCutoutMode = if (displaySettings.fullscreenNotchCutout) {
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            runCatching {
+                if (displaySettings.keepScreenOn) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 } else {
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 }
-                window.attributes = lp
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    val lp = window.attributes
+                    lp.layoutInDisplayCutoutMode = if (displaySettings.fullscreenNotchCutout) {
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    } else {
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER
+                    }
+                    window.attributes = lp
+                }
+                val controller = WindowCompat.getInsetsController(window, view)
+                controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(WindowInsetsCompat.Type.systemBars())
             }
-            val controller = WindowCompat.getInsetsController(window, view)
-            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            controller.hide(WindowInsetsCompat.Type.systemBars())
         }
         onDispose {
-            activity?.requestedOrientation = originalOrientation
+            runCatching { activity?.requestedOrientation = originalOrientation }
             if (window != null) {
-                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                WindowCompat.getInsetsController(window, view).show(WindowInsetsCompat.Type.systemBars())
+                runCatching {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    WindowCompat.getInsetsController(window, view).show(WindowInsetsCompat.Type.systemBars())
+                }
             }
         }
     }
@@ -304,22 +342,35 @@ fun VideoPlayerScreen(
         controlsVisible = true
     }
 
-    fun aspectLabelRes(mode: AspectRatioMode): Int = when (mode) {
-        AspectRatioMode.FIT -> R.string.aspect_fit
-        AspectRatioMode.FILL -> R.string.aspect_stretch
-        AspectRatioMode.ZOOM -> R.string.aspect_crop
-        AspectRatioMode.ORIGINAL_100 -> R.string.aspect_100
+    fun aspectBadgeRes(mode: AspectRatioMode): Int = when (mode) {
+        AspectRatioMode.FIT -> R.string.aspect_fit_badge
+        AspectRatioMode.FILL -> R.string.aspect_stretch_badge
+        AspectRatioMode.ZOOM -> R.string.aspect_crop_badge
+        AspectRatioMode.ORIGINAL_100 -> R.string.aspect_100_badge
         AspectRatioMode.RATIO_16_9 -> R.string.aspect_16_9
         AspectRatioMode.RATIO_4_3 -> R.string.aspect_4_3
+    }
+
+    fun showAspectBadge(mode: AspectRatioMode, scaleOverride: Float? = null) {
+        val base = resources.getString(aspectBadgeRes(mode))
+        val effectiveScale = scaleOverride ?: videoScale
+        aspectBadgeText = if (abs(effectiveScale - 1f) > 0.02f && mode != AspectRatioMode.ORIGINAL_100) {
+            "$base ${(effectiveScale * 100f).roundToInt()}%"
+        } else {
+            base
+        }
+        aspectBadgeTrigger = System.currentTimeMillis()
     }
 
     fun applyBrightness(value: Float) {
         val clamped = value.coerceIn(0.05f, 1f)
         currentBrightness = clamped
-        val lp = activity?.window?.attributes
-        if (lp != null) {
-            lp.screenBrightness = clamped
-            activity.window.attributes = lp
+        runCatching {
+            val lp = activity?.window?.attributes
+            if (lp != null) {
+                lp.screenBrightness = clamped
+                activity.window.attributes = lp
+            }
         }
     }
 
@@ -344,9 +395,10 @@ fun VideoPlayerScreen(
     }
 
     val resizeMode = when (uiState.aspectRatio) {
-        AspectRatioMode.FIT, AspectRatioMode.ORIGINAL_100 -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+        AspectRatioMode.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
         AspectRatioMode.FILL -> AspectRatioFrameLayout.RESIZE_MODE_FILL
         AspectRatioMode.ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+        AspectRatioMode.ORIGINAL_100 -> AspectRatioFrameLayout.RESIZE_MODE_FIXED_WIDTH
         AspectRatioMode.RATIO_16_9 -> AspectRatioFrameLayout.RESIZE_MODE_FIXED_WIDTH
         AspectRatioMode.RATIO_4_3 -> AspectRatioFrameLayout.RESIZE_MODE_FIXED_HEIGHT
     }
@@ -394,10 +446,15 @@ fun VideoPlayerScreen(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT
                         )
+                        playerViewRef = this
                     }
                 },
                 update = { pv ->
-                    pv.resizeMode = resizeMode
+                    playerViewRef = pv
+                    if (pv.resizeMode != resizeMode) {
+                        pv.resizeMode = resizeMode
+                        pv.requestLayout()
+                    }
                     pv.keepScreenOn = displaySettings.keepScreenOn
                     if (pv.player !== playerViewModel.player) {
                         pv.player = playerViewModel.player
@@ -555,14 +612,20 @@ fun VideoPlayerScreen(
                 .pointerInput(uiState.isLocked) {
                     if (uiState.isLocked) return@pointerInput
                     detectTransformGestures { _, pan, zoom, _ ->
-                        if (zoom != 1f || videoScale > 1.02f) {
-                            videoScale = (videoScale * zoom).coerceIn(1f, 3.5f)
-                            if (videoScale > 1f) {
-                                videoOffsetX = (videoOffsetX + pan.x).coerceIn(-400f, 400f)
-                                videoOffsetY = (videoOffsetY + pan.y).coerceIn(-250f, 250f)
+                        if (zoom != 1f || abs(videoScale - 1f) > 0.02f) {
+                            val nextScale = (videoScale * zoom).coerceIn(0.5f, 3.0f)
+                            videoScale = nextScale
+                            if (nextScale > 1.0f) {
+                                val maxPanX = (size.width * (nextScale - 1f) * 0.5f).coerceAtLeast(120f)
+                                val maxPanY = (size.height * (nextScale - 1f) * 0.5f).coerceAtLeast(80f)
+                                videoOffsetX = (videoOffsetX + pan.x).coerceIn(-maxPanX, maxPanX)
+                                videoOffsetY = (videoOffsetY + pan.y).coerceIn(-maxPanY, maxPanY)
                             } else {
                                 videoOffsetX = 0f
                                 videoOffsetY = 0f
+                            }
+                            if (zoom != 1f) {
+                                showAspectBadge(uiState.aspectRatio, nextScale)
                             }
                         }
                     }
@@ -593,11 +656,14 @@ fun VideoPlayerScreen(
                             } else {
                                 // LEFT half = Device Media Volume pill bar on far left
                                 if (displaySettings.volumeGestureEnabled) {
-                                    val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-                                    val cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / max
-                                    val next = (cur + delta).coerceIn(0f, 1f)
-                                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, (next * max).toInt(), 0)
-                                    currentVolumeRatio = next
+                                    runCatching {
+                                        val am = audioManager ?: return@runCatching
+                                        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                                        val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / max
+                                        val next = (cur + delta).coerceIn(0f, 1f)
+                                        am.setStreamVolume(AudioManager.STREAM_MUSIC, (next * max).toInt(), 0)
+                                        currentVolumeRatio = next
+                                    }
                                     showVolumePill = true
                                     showBrightnessPill = false
                                 }
@@ -659,6 +725,14 @@ fun VideoPlayerScreen(
             if (gestureLabel != null && gestureProgress < 0f && !isScrubbing) {
                 delay(750L)
                 gestureLabel = null
+            }
+        }
+
+        // Auto-fade Aspect Ratio / Resize floating badge after 1.5s
+        LaunchedEffect(aspectBadgeTrigger) {
+            if (aspectBadgeText != null && aspectBadgeTrigger > 0L) {
+                delay(1500L)
+                aspectBadgeText = null
             }
         }
 
@@ -740,6 +814,93 @@ fun VideoPlayerScreen(
                     color = Color.White,
                     fontWeight = FontWeight.Bold
                 )
+            }
+        }
+
+        // Sleek translucent dark-glass Aspect Ratio / Resize floating pill badge (center, fades out after 1.5s)
+        AnimatedVisibility(
+            visible = aspectBadgeText != null && !isScrubbing && gestureLabel == null,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.Center)
+                .testTag("player_aspect_badge")
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.Black.copy(alpha = 0.72f))
+                    .border(0.9.dp, Color(0xFF40C4FF).copy(alpha = 0.55f), RoundedCornerShape(50))
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.AspectRatio,
+                    contentDescription = null,
+                    tint = Color(0xFF40C4FF),
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = aspectBadgeText.orEmpty(),
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.2.sp
+                    ),
+                    color = Color.White,
+                    maxLines = 1
+                )
+            }
+        }
+
+        // Persistent compact live zoom % badge + one-tap "Reset" pill whenever pinched away from 100%
+        AnimatedVisibility(
+            visible = abs(videoScale - 1f) > 0.02f && !uiState.isLocked && !showRightDrawer && !showTabbedSettingsPanel,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(top = 64.dp)
+                .testTag("player_zoom_reset_pill")
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.Black.copy(alpha = 0.72f))
+                    .border(0.8.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(50))
+                    .padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "${(videoScale * 100f).roundToInt()}%",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = Color(0xFF40C4FF)
+                )
+                Box(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(50))
+                        .background(Color(0xFF40C4FF).copy(alpha = 0.22f))
+                        .border(0.6.dp, Color(0xFF40C4FF).copy(alpha = 0.55f), RoundedCornerShape(50))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {
+                            resetZoom()
+                            showAspectBadge(uiState.aspectRatio, 1f)
+                        }
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                        .testTag("player_zoom_reset_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_reset_zoom),
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White
+                    )
+                }
             }
         }
 
@@ -1193,7 +1354,10 @@ fun VideoPlayerScreen(
                                     .clip(CircleShape)
                                     .background(secondaryCtrlColor)
                                     .border(1.dp, primaryCtrlColor.copy(alpha = 0.42f), CircleShape)
-                                    .clickable { touchControls(); playerViewModel.togglePlayPause() }
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null
+                                    ) { touchControls(); playerViewModel.togglePlayPause() }
                                     .testTag("player_play_pause_button"),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -1257,7 +1421,7 @@ fun VideoPlayerScreen(
                                     touchControls()
                                     val next = playerViewModel.cycleAspectRatio()
                                     if (next == AspectRatioMode.ORIGINAL_100) resetZoom()
-                                    onShowMessage(resources.getString(aspectLabelRes(next)))
+                                    showAspectBadge(next, if (next == AspectRatioMode.ORIGINAL_100) 1f else videoScale)
                                 },
                                 modifier = Modifier.testTag("player_aspect_ratio_button")
                             ) {
@@ -1459,7 +1623,7 @@ fun VideoPlayerScreen(
             onSelect = { mode ->
                 playerViewModel.setAspectRatio(mode)
                 if (mode == AspectRatioMode.ORIGINAL_100) resetZoom()
-                onShowMessage(resources.getString(aspectLabelRes(mode)))
+                showAspectBadge(mode, if (mode == AspectRatioMode.ORIGINAL_100) 1f else videoScale)
             },
             onDismiss = { showAspectDialog = false }
         )

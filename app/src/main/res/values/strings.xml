@@ -338,4 +338,34 @@
     <string name="folder_icon_apply_all_btn">Apply to All Folders</string>
     <string name="player_expand_shortcuts">More shortcuts</string>
     <string name="player_collapse_shortcuts">Show fewer shortcuts</string>
+    <string name="aspect_fit_badge">Fit to Screen</string>
+    <string name="aspect_stretch_badge">Stretch Full</string>
+    <string name="aspect_crop_badge">Crop / Zoom</string>
+    <string name="aspect_100_badge">100% Original</string>
+    <string name="action_reset_zoom">Reset</string>
+    <!-- Private Folder Redesign & Folder Long-Press Context Sheet -->
+    <string name="moved_to_private">Moved to Private Folder</string>
+    <string name="unlocked_from_private">Restored to public folders</string>
+    <string name="private_add_items">Add Videos or Folders</string>
+    <string name="private_lock_now">Lock Now</string>
+    <string name="private_lock_now_count">Lock Now (%1$d)</string>
+    <string name="private_unlock_btn">Unlock</string>
+    <string name="private_biometric_unlock">Fingerprint / Biometric</string>
+    <string name="private_biometric_title">Unlock Private Folder</string>
+    <string name="private_biometric_subtitle">Verify your fingerprint or screen lock to open</string>
+    <string name="private_tab_videos">Videos</string>
+    <string name="private_tab_folders">Folders</string>
+    <string name="private_no_available_videos">All videos are already locked in Private Folder.</string>
+    <string name="private_no_available_folders">All folders are already locked in Private Folder.</string>
+    <string name="private_locked_count">%1$d locked</string>
+    <string name="private_items_locked">Locked %1$d item(s) in Private Folder</string>
+    <string name="private_folders_section">Locked Folders</string>
+    <string name="private_videos_section">Locked Videos</string>
+    <string name="folder_options_title">Folder Options</string>
+    <string name="folder_properties_info">Properties / Info</string>
+    <!-- Legal & Help Social Contact Links -->
+    <string name="follow_on_x_label">Follow on X (@Nybuzi)</string>
+    <string name="contact_telegram_label">Contact on Telegram (@nazmul2052)</string>
+    <string name="social_open_hint">Opens externally</string>
+    <string name="could_not_open_link">No app found to open this link</string>
 </resources>

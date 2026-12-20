@@ -2,9 +2,11 @@ package com.example.ui.screens
 
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.widget.Toast
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -30,7 +32,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.automirrored.rounded.ViewList
+import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Delete
@@ -1100,6 +1105,20 @@ fun StatusSaverSheet(
 @Composable
 fun LegalHelpSheet(onDismiss: () -> Unit) {
     val tokens = LocalNxTheme.current
+    val context = LocalContext.current
+    val linkErrorMsg = stringResource(R.string.could_not_open_link)
+
+    fun openExternalLink(url: String) {
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            Toast.makeText(context, linkErrorMsg, Toast.LENGTH_SHORT).show()
+        }
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = tokens.glassStrongSurface,
@@ -1156,6 +1175,22 @@ fun LegalHelpSheet(onDismiss: () -> Unit) {
                     )
                 }
             }
+            SocialContactCard(
+                icon = Icons.Rounded.AlternateEmail,
+                iconTint = if (tokens.isLight) Color(0xFF0F1419) else Color.White,
+                iconBg = if (tokens.isLight) Color(0xFF0F1419).copy(alpha = 0.08f) else Color.White.copy(alpha = 0.14f),
+                label = stringResource(R.string.follow_on_x_label),
+                onClick = { openExternalLink("https://x.com") },
+                modifier = Modifier.testTag("legal_social_x_button")
+            )
+            SocialContactCard(
+                icon = Icons.AutoMirrored.Rounded.Send,
+                iconTint = Color(0xFF0088CC),
+                iconBg = Color(0xFF0088CC).copy(alpha = 0.13f),
+                label = stringResource(R.string.contact_telegram_label),
+                onClick = { openExternalLink("https://t.me") },
+                modifier = Modifier.testTag("legal_social_telegram_button")
+            )
             GlassContainer(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(stringResource(R.string.legal_privacy_body), style = MaterialTheme.typography.bodySmall, color = tokens.textPrimary)
@@ -1168,6 +1203,64 @@ fun LegalHelpSheet(onDismiss: () -> Unit) {
                 }
             }
             Spacer(Modifier.height(18.dp))
+        }
+    }
+}
+
+@Composable
+private fun SocialContactCard(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    iconTint: Color,
+    iconBg: Color,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val tokens = LocalNxTheme.current
+    GlassContainer(
+        shape = RoundedCornerShape(18.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 54.dp)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(iconBg),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = tokens.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(Modifier.width(8.dp))
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                contentDescription = null,
+                tint = tokens.textTertiary,
+                modifier = Modifier.size(17.dp)
+            )
         }
     }
 }

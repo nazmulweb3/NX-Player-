@@ -13,20 +13,143 @@ import com.example.model.VideoFolder
 import com.example.model.VideoItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 
 data class ScanResult(
     val folders: List<VideoFolder> = emptyList(),
     val allVideos: List<VideoItem> = emptyList(),
+    val foldersById: Map<String, VideoFolder> = emptyMap(),
     val lastScannedMs: Long = 0L
 )
 
 class MediaScannerRepository(private val context: Context) {
 
+    private val cacheFile: File by lazy {
+        File(context.filesDir, "nx_folder_cache_v1.json")
+    }
+
     @Volatile
     private var memoryCache: ScanResult? = null
 
     fun getCached(): ScanResult? = memoryCache
+
+    /**
+     * Loads the last persisted folder index from internal app storage on Dispatchers.IO
+     * so cold-starts show all folders immediately while MediaStore refreshes silently.
+     */
+    suspend fun loadPersistentCache(): ScanResult? = withContext(Dispatchers.IO) {
+        memoryCache?.let { return@withContext it }
+        runCatching {
+            if (!cacheFile.exists() || cacheFile.length() <= 0L) return@withContext null
+            val raw = cacheFile.readText(Charsets.UTF_8)
+            val root = JSONObject(raw)
+            val lastScanned = root.optLong("lastScannedMs", 0L)
+            val videoArray = root.optJSONArray("videos") ?: return@withContext null
+            val videos = ArrayList<VideoItem>(videoArray.length())
+
+            for (i in 0 until videoArray.length()) {
+                val o = videoArray.optJSONObject(i) ?: continue
+                val uri = o.optString("u")
+                if (uri.isBlank()) continue
+                val storageOrdinal = o.optInt("st", 0)
+                val storageType = if (storageOrdinal == StorageType.SD_CARD.ordinal) {
+                    StorageType.SD_CARD
+                } else {
+                    StorageType.INTERNAL
+                }
+                videos.add(
+                    VideoItem(
+                        id = o.optLong("id"),
+                        uriString = uri,
+                        title = o.optString("t", "Video"),
+                        displayName = o.optString("dn", "Video"),
+                        folderId = o.optString("fid"),
+                        folderName = o.optString("fn", "Internal"),
+                        path = o.optString("p"),
+                        durationMs = o.optLong("dur"),
+                        sizeBytes = o.optLong("sz"),
+                        width = o.optInt("w"),
+                        height = o.optInt("h"),
+                        dateAddedSec = o.optLong("da"),
+                        mimeType = o.optString("m", "video/*"),
+                        storageType = storageType
+                    )
+                )
+            }
+            if (videos.isEmpty()) return@withContext null
+            buildScanResult(videos, lastScanned).also { memoryCache = it }
+        }.getOrNull()
+    }
+
+    private fun savePersistentCache(result: ScanResult) {
+        runCatching {
+            val array = JSONArray()
+            val videos = result.allVideos
+            for (i in videos.indices) {
+                val v = videos[i]
+                array.put(
+                    JSONObject().apply {
+                        put("id", v.id)
+                        put("u", v.uriString)
+                        put("t", v.title)
+                        put("dn", v.displayName)
+                        put("fid", v.folderId)
+                        put("fn", v.folderName)
+                        put("p", v.path)
+                        put("dur", v.durationMs)
+                        put("sz", v.sizeBytes)
+                        put("w", v.width)
+                        put("h", v.height)
+                        put("da", v.dateAddedSec)
+                        put("m", v.mimeType)
+                        put("st", v.storageType.ordinal)
+                    }
+                )
+            }
+            val root = JSONObject().apply {
+                put("lastScannedMs", result.lastScannedMs)
+                put("videos", array)
+            }
+            val tmpFile = File(context.filesDir, "nx_folder_cache_v1.tmp")
+            tmpFile.writeText(root.toString(), Charsets.UTF_8)
+            if (!tmpFile.renameTo(cacheFile)) {
+                cacheFile.writeText(root.toString(), Charsets.UTF_8)
+                runCatching { tmpFile.delete() }
+            }
+        }
+    }
+
+    private fun buildScanResult(videos: List<VideoItem>, lastScannedMs: Long): ScanResult {
+        val grouped = LinkedHashMap<String, MutableList<VideoItem>>(32)
+        for (i in videos.indices) {
+            val v = videos[i]
+            val bucket = grouped.getOrPut(v.folderId) { ArrayList(16) }
+            bucket.add(v)
+        }
+        val folders = ArrayList<VideoFolder>(grouped.size)
+        val byId = HashMap<String, VideoFolder>(grouped.size * 2)
+        for ((folderId, items) in grouped) {
+            val first = items[0]
+            val folder = VideoFolder(
+                id = folderId,
+                name = first.folderName,
+                path = first.path.substringBeforeLast('/', missingDelimiterValue = first.folderName),
+                storageType = first.storageType,
+                videos = items
+            )
+            folders.add(folder)
+            byId[folderId] = folder
+        }
+        folders.sortWith(compareBy<VideoFolder> { it.storageType.ordinal }.thenBy { it.name.lowercase() })
+        return ScanResult(
+            folders = folders,
+            allVideos = videos,
+            foldersById = byId,
+            lastScannedMs = lastScannedMs
+        )
+    }
 
     suspend fun scanDeviceVideos(forceRefresh: Boolean = false): ScanResult =
         withContext(Dispatchers.IO) {
@@ -34,9 +157,11 @@ class MediaScannerRepository(private val context: Context) {
                 memoryCache?.let { return@withContext it }
             }
 
-            val removableVolumeNames = getRemovableVolumeNames()
-            val primaryPath = Environment.getExternalStorageDirectory().absolutePath.lowercase()
-            val videos = mutableListOf<VideoItem>()
+            val removableVolumeNames = runCatching { getRemovableVolumeNames() }.getOrDefault(emptySet())
+            val primaryPath = runCatching {
+                Environment.getExternalStorageDirectory().absolutePath.lowercase()
+            }.getOrDefault("/storage/emulated/0")
+            val videos = ArrayList<VideoItem>(128)
 
             val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
@@ -71,9 +196,10 @@ class MediaScannerRepository(private val context: Context) {
                     null,
                     "${MediaStore.Video.Media.DATE_ADDED} DESC"
                 )?.use { cursor ->
-                    val idCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
-                    val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.TITLE)
-                    val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
+                    val idCol = cursor.getColumnIndex(MediaStore.Video.Media._ID)
+                    if (idCol < 0) return@use
+                    val titleCol = cursor.getColumnIndex(MediaStore.Video.Media.TITLE)
+                    val nameCol = cursor.getColumnIndex(MediaStore.Video.Media.DISPLAY_NAME)
                     val bucketIdCol = cursor.getColumnIndex(MediaStore.Video.Media.BUCKET_ID)
                     val bucketNameCol = cursor.getColumnIndex(MediaStore.Video.Media.BUCKET_DISPLAY_NAME)
                     val dataCol = cursor.getColumnIndex(MediaStore.Video.Media.DATA)
@@ -95,8 +221,9 @@ class MediaScannerRepository(private val context: Context) {
                         val size = if (sizeCol >= 0) cursor.getLong(sizeCol) else 0L
                         if (size <= 0L) continue
 
-                        val displayName = cursor.getString(nameCol) ?: "Video"
-                        val title = cursor.getString(titleCol)?.takeIf { it.isNotBlank() }
+                        val displayName = (if (nameCol >= 0) cursor.getString(nameCol) else null) ?: "Video"
+                        val title = (if (titleCol >= 0) cursor.getString(titleCol) else null)
+                            ?.takeIf { it.isNotBlank() }
                             ?: displayName.substringBeforeLast('.')
                         val rawPath = if (dataCol >= 0) cursor.getString(dataCol) ?: "" else ""
                         val relPath = if (relPathCol >= 0) cursor.getString(relPathCol) ?: "" else ""
@@ -115,14 +242,16 @@ class MediaScannerRepository(private val context: Context) {
                             ?: "${storageType.name}_$parentPath"
                         val folderId = "${storageType.name}:$bucketKey"
 
-                        val contentUri = ContentUris.withAppendedId(
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && volumeName.isNotBlank()) {
-                                MediaStore.Video.Media.getContentUri(volumeName)
-                            } else {
-                                MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-                            },
-                            id
-                        )
+                        val contentUri = runCatching {
+                            ContentUris.withAppendedId(
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && volumeName.isNotBlank()) {
+                                    MediaStore.Video.Media.getContentUri(volumeName)
+                                } else {
+                                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                                },
+                                id
+                            )
+                        }.getOrNull() ?: continue
 
                         videos.add(
                             VideoItem(
@@ -138,7 +267,7 @@ class MediaScannerRepository(private val context: Context) {
                                 width = if (widthCol >= 0) cursor.getInt(widthCol) else 0,
                                 height = if (heightCol >= 0) cursor.getInt(heightCol) else 0,
                                 dateAddedSec = if (dateCol >= 0) cursor.getLong(dateCol) else 0L,
-                                mimeType = if (mimeCol >= 0) cursor.getString(mimeCol) ?: "video/*" else "video/*",
+                                mimeType = (if (mimeCol >= 0) cursor.getString(mimeCol) else null) ?: "video/*",
                                 storageType = storageType
                             )
                         )
@@ -146,53 +275,42 @@ class MediaScannerRepository(private val context: Context) {
                 }
             }
 
-            val folders = videos
-                .groupBy { it.folderId }
-                .map { (folderId, items) ->
-                    val first = items.first()
-                    VideoFolder(
-                        id = folderId,
-                        name = first.folderName,
-                        path = first.path.substringBeforeLast('/', missingDelimiterValue = first.folderName),
-                        storageType = first.storageType,
-                        videos = items
-                    )
-                }
-                .sortedWith(compareBy<VideoFolder> { it.storageType.ordinal }.thenBy { it.name.lowercase() })
-
-            val result = ScanResult(
-                folders = folders,
-                allVideos = videos,
-                lastScannedMs = System.currentTimeMillis()
-            )
+            val result = buildScanResult(videos, System.currentTimeMillis())
             memoryCache = result
+            savePersistentCache(result)
             result
         }
 
     suspend fun resolveSingleUri(uri: Uri): VideoItem = withContext(Dispatchers.IO) {
         var displayName = uri.lastPathSegment?.substringAfterLast('/') ?: "Video"
         var size = 0L
-        var mimeType = context.contentResolver.getType(uri) ?: "video/*"
+        val mimeType = runCatching { context.contentResolver.getType(uri) }.getOrNull() ?: "video/*"
 
         runCatching {
-            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
-                ?.use { c ->
-                    if (c.moveToFirst()) {
-                        val nameIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                        val sizeIdx = c.getColumnIndex(OpenableColumns.SIZE)
-                        if (nameIdx >= 0) c.getString(nameIdx)?.let { displayName = it }
-                        if (sizeIdx >= 0) size = c.getLong(sizeIdx)
-                    }
+            context.contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                null,
+                null,
+                null
+            )?.use { c ->
+                if (c.moveToFirst()) {
+                    val nameIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val sizeIdx = c.getColumnIndex(OpenableColumns.SIZE)
+                    if (nameIdx >= 0) c.getString(nameIdx)?.let { displayName = it }
+                    if (sizeIdx >= 0) size = c.getLong(sizeIdx)
                 }
+            }
         }
 
-        val storage = if (uri.toString().contains("sd", ignoreCase = true) ||
-            !uri.toString().contains("primary", ignoreCase = true) && uri.toString().contains("-")
+        val uriStr = uri.toString()
+        val storage = if (uriStr.contains("sd", ignoreCase = true) ||
+            (!uriStr.contains("primary", ignoreCase = true) && uriStr.contains("-"))
         ) StorageType.SD_CARD else StorageType.INTERNAL
 
         VideoItem(
-            id = uri.toString().hashCode().toLong(),
-            uriString = uri.toString(),
+            id = uriStr.hashCode().toLong(),
+            uriString = uriStr,
             title = displayName.substringBeforeLast('.'),
             displayName = displayName,
             folderId = "external_pick",
@@ -224,6 +342,9 @@ class MediaScannerRepository(private val context: Context) {
         return result
     }
 
+    /**
+     * Zero-I/O storage classification (no blocking File.exists() calls inside cursor loop).
+     */
     private fun classifyStorage(
         volumeName: String,
         rawPath: String,
@@ -244,9 +365,6 @@ class MediaScannerRepository(private val context: Context) {
                 return StorageType.SD_CARD
             }
             if (removableVolumes.any { lower.contains(it) }) {
-                return StorageType.SD_CARD
-            }
-            if (File(rawPath).exists() && !lower.contains("emulated/0")) {
                 return StorageType.SD_CARD
             }
         }

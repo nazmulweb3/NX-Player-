@@ -194,9 +194,15 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 return
             }
             _state.update { it.copy(isPlaying = isPlaying) }
-            if (isPlaying && player.audioSessionId != 0) {
-                dspEngine.attachToSession(player.audioSessionId)
-                dspEngine.apply(_state.value.dsp)
+            if (isPlaying) {
+                val sid = runCatching { player.audioSessionId }.getOrDefault(0)
+                if (sid != 0) {
+                    runCatching {
+                        MediaPlaybackService.audioEffectsManager.release()
+                        dspEngine.attachToSession(sid)
+                        dspEngine.apply(_state.value.dsp)
+                    }
+                }
             }
             if (isPlaying) {
                 startSpectrumLoop()
@@ -208,8 +214,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
         override fun onAudioSessionIdChanged(audioSessionId: Int) {
             if (MediaPlaybackService.isMusicModeActive && audioSessionId != 0) {
-                dspEngine.attachToSession(audioSessionId)
-                dspEngine.apply(_state.value.dsp)
+                runCatching {
+                    MediaPlaybackService.audioEffectsManager.release()
+                    dspEngine.attachToSession(audioSessionId)
+                    dspEngine.apply(_state.value.dsp)
+                }
             }
         }
 
@@ -340,9 +349,13 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         player.prepare()
         player.play()
 
-        if (player.audioSessionId != 0) {
-            dspEngine.attachToSession(player.audioSessionId)
-            dspEngine.apply(dsp)
+        val sid = runCatching { player.audioSessionId }.getOrDefault(0)
+        if (sid != 0) {
+            runCatching {
+                MediaPlaybackService.audioEffectsManager.release()
+                dspEngine.attachToSession(sid)
+                dspEngine.apply(dsp)
+            }
         }
 
         _state.update {

@@ -18,6 +18,7 @@ import org.json.JSONObject
  * Smoothly down-maps 10 bands (31Hz..16kHz) onto 5-band HALs and maps 1:1 on 10-band HALs.
  */
 class AudioDspEngine {
+    private val lock = Any()
     private var equalizer: Equalizer? = null
     private var bassBoost: BassBoost? = null
     private var virtualizer: Virtualizer? = null
@@ -25,91 +26,108 @@ class AudioDspEngine {
     private var attachedSessionId: Int = 0
 
     fun attachToSession(audioSessionId: Int) {
-        if (audioSessionId == 0 || audioSessionId == attachedSessionId) return
-        release()
-        attachedSessionId = audioSessionId
+        if (audioSessionId <= 0) return
+        synchronized(lock) {
+            if (audioSessionId == attachedSessionId) return
+            releaseLocked()
+            attachedSessionId = audioSessionId
 
-        runCatching { equalizer = Equalizer(0, audioSessionId) }
-        runCatching { bassBoost = BassBoost(0, audioSessionId) }
-        runCatching {
-            @Suppress("DEPRECATION")
-            virtualizer = Virtualizer(0, audioSessionId)
+            try { equalizer = Equalizer(0, audioSessionId) } catch (_: Throwable) { equalizer = null }
+            try { bassBoost = BassBoost(0, audioSessionId) } catch (_: Throwable) { bassBoost = null }
+            try {
+                @Suppress("DEPRECATION")
+                virtualizer = Virtualizer(0, audioSessionId)
+            } catch (_: Throwable) { virtualizer = null }
+            try { loudnessEnhancer = LoudnessEnhancer(audioSessionId) } catch (_: Throwable) { loudnessEnhancer = null }
         }
-        runCatching { loudnessEnhancer = LoudnessEnhancer(audioSessionId) }
     }
 
     fun apply(settings: AudioDspSettings) {
         val enabled = settings.eqEnabled
         val trebleBoost = (settings.treblePercent / 100f).coerceIn(0f, 1f) * 0.55f
 
-        runCatching {
-            equalizer?.let { eq ->
-                eq.enabled = enabled
-                val range = eq.bandLevelRange
-                val minLevel = range[0].toInt()
-                val maxLevel = range[1].toInt()
-                val hwBands = eq.numberOfBands.toInt().coerceAtLeast(1)
+        synchronized(lock) {
+            try {
+                equalizer?.let { eq ->
+                    eq.enabled = enabled
+                    val range = eq.bandLevelRange
+                    if (range != null && range.size >= 2) {
+                        val minLevel = range[0].toInt()
+                        val maxLevel = range[1].toInt()
+                        val hwBands = eq.numberOfBands.toInt().coerceAtLeast(1)
 
-                val effective10 = settings.bands10.mapIndexed { idx, v ->
-                    val trebleAdd = when (idx) {
-                        7 -> trebleBoost * 0.5f
-                        8 -> trebleBoost * 0.8f
-                        9 -> trebleBoost
-                        else -> 0f
+                        val effective10 = settings.bands10.mapIndexed { idx, v ->
+                            val trebleAdd = when (idx) {
+                                7 -> trebleBoost * 0.5f
+                                8 -> trebleBoost * 0.8f
+                                9 -> trebleBoost
+                                else -> 0f
+                            }
+                            (v + trebleAdd).coerceIn(-1f, 1f)
+                        }
+
+                        for (hw in 0 until hwBands) {
+                            val norm = if (hwBands == effective10.size) {
+                                effective10[hw]
+                            } else {
+                                val start = (hw * effective10.size) / hwBands
+                                val end = (((hw + 1) * effective10.size) / hwBands).coerceAtLeast(start + 1)
+                                val slice = effective10.subList(start, end.coerceAtMost(effective10.size))
+                                slice.average().toFloat()
+                            }
+                            val level = if (norm >= 0f) {
+                                (norm * maxLevel).toInt()
+                            } else {
+                                (-norm * minLevel).toInt()
+                            }
+                            eq.setBandLevel(hw.toShort(), level.coerceIn(minLevel, maxLevel).toShort())
+                        }
                     }
-                    (v + trebleAdd).coerceIn(-1f, 1f)
                 }
+            } catch (_: Throwable) {}
 
-                for (hw in 0 until hwBands) {
-                    val norm = if (hwBands == effective10.size) {
-                        effective10[hw]
-                    } else {
-                        val start = (hw * effective10.size) / hwBands
-                        val end = (((hw + 1) * effective10.size) / hwBands).coerceAtLeast(start + 1)
-                        val slice = effective10.subList(start, end.coerceAtMost(effective10.size))
-                        slice.average().toFloat()
+            try {
+                bassBoost?.let { bb ->
+                    val strength = (settings.bassBoostPercent * 10).coerceIn(0, 1000)
+                    bb.enabled = enabled && strength > 0
+                    if (bb.strengthSupported) {
+                        bb.setStrength(strength.toShort())
                     }
-                    val level = if (norm >= 0f) {
-                        (norm * maxLevel).toInt()
-                    } else {
-                        (-norm * minLevel).toInt()
-                    }
-                    eq.setBandLevel(hw.toShort(), level.coerceIn(minLevel, maxLevel).toShort())
                 }
-            }
-        }
+            } catch (_: Throwable) {}
 
-        runCatching {
-            bassBoost?.let { bb ->
-                val strength = (settings.bassBoostPercent * 10).coerceIn(0, 1000)
-                bb.enabled = enabled && strength > 0
-                bb.setStrength(strength.toShort())
-            }
-        }
+            try {
+                @Suppress("DEPRECATION")
+                virtualizer?.let { vz ->
+                    val strength = (settings.stereoExpandPercent * 10).coerceIn(0, 1000)
+                    vz.enabled = enabled && strength > 0
+                    if (vz.strengthSupported) {
+                        vz.setStrength(strength.toShort())
+                    }
+                }
+            } catch (_: Throwable) {}
 
-        runCatching {
-            @Suppress("DEPRECATION")
-            virtualizer?.let { vz ->
-                val strength = (settings.stereoExpandPercent * 10).coerceIn(0, 1000)
-                vz.enabled = enabled && strength > 0
-                vz.setStrength(strength.toShort())
-            }
-        }
-
-        runCatching {
-            loudnessEnhancer?.let { le ->
-                val gainMb = (settings.preampDb * 100f).toInt().coerceIn(0, 1200)
-                le.enabled = enabled && gainMb > 0
-                le.setTargetGain(gainMb)
-            }
+            try {
+                loudnessEnhancer?.let { le ->
+                    val gainMb = (settings.preampDb * 100f).toInt().coerceIn(0, 1200)
+                    le.enabled = enabled && gainMb > 0
+                    le.setTargetGain(gainMb)
+                }
+            } catch (_: Throwable) {}
         }
     }
 
     fun release() {
-        runCatching { equalizer?.release() }
-        runCatching { bassBoost?.release() }
-        runCatching { virtualizer?.release() }
-        runCatching { loudnessEnhancer?.release() }
+        synchronized(lock) {
+            releaseLocked()
+        }
+    }
+
+    private fun releaseLocked() {
+        try { equalizer?.release() } catch (_: Throwable) {}
+        try { bassBoost?.release() } catch (_: Throwable) {}
+        try { virtualizer?.release() } catch (_: Throwable) {}
+        try { loudnessEnhancer?.release() } catch (_: Throwable) {}
         equalizer = null
         bassBoost = null
         virtualizer = null

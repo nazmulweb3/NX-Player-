@@ -152,7 +152,11 @@ fun FolderVideosScreen(
                     .fillMaxSize()
                     .testTag("folder_videos_list")
             ) {
-                items(items = folder.videos, key = { it.uriString }) { video ->
+                items(
+                    items = folder.videos,
+                    key = { "${it.id}_${it.uriString}" },
+                    contentType = { "video_row" }
+                ) { video ->
                     VideoItemRow(
                         video = video,
                         showThumbnail = showThumbnails,
@@ -255,8 +259,9 @@ fun VideoItemRow(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (video.durationMs > 0L) {
+                            val durationLabel = remember(video.durationMs) { FormatUtils.formatDuration(video.durationMs) }
                             Text(
-                                text = FormatUtils.formatDuration(video.durationMs),
+                                text = durationLabel,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = tokens.iconTint
                             )
@@ -275,8 +280,9 @@ fun VideoItemRow(
                                 )
                             }
                         }
+                        val sizeLabel = remember(video.sizeBytes) { FormatUtils.formatFileSize(video.sizeBytes) }
                         Text(
-                            text = FormatUtils.formatFileSize(video.sizeBytes),
+                            text = sizeLabel,
                             style = MaterialTheme.typography.bodySmall,
                             color = tokens.textTertiary
                         )

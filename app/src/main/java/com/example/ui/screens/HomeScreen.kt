@@ -35,7 +35,6 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.FolderOff
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Refresh
@@ -51,19 +50,24 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.foundation.clickable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -75,7 +79,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -135,6 +142,7 @@ fun HomeScreen(
     var renameTargetFolder by remember { mutableStateOf<VideoFolder?>(null) }
     var infoTargetFolder by remember { mutableStateOf<VideoFolder?>(null) }
     var deleteTargetFolder by remember { mutableStateOf<VideoFolder?>(null) }
+    var contextMenuFolder by remember { mutableStateOf<VideoFolder?>(null) }
 
     Column(
         modifier = Modifier
@@ -429,7 +437,8 @@ fun HomeScreen(
                 ) {
                     items(
                         items = uiState.visibleFolders,
-                        key = { it.id }
+                        key = { it.id },
+                        contentType = { "folder_grid" }
                     ) { folder ->
                         val customIconConfig = if (uiState.preferences.applyFolderIconToAll) {
                             FolderIconConfig(uiState.preferences.folderIconTheme, uiState.preferences.folderIconShape)
@@ -446,13 +455,7 @@ fun HomeScreen(
                             showDate = uiState.preferences.showFolderDate,
                             showBadge = uiState.preferences.showStorageBadges,
                             onClick = { onFolderClick(folder) },
-                            onCustomizeIcon = { onCustomizeFolderIcon(folder) },
-                            onRename = { renameTargetFolder = folder },
-                            onShare = { ShareHelper.shareMultipleVideos(context, folder.videos.map { it.uriString }, folder.name) },
-                            onInfo = { infoTargetFolder = folder },
-                            onDelete = { deleteTargetFolder = folder },
-                            onToggleHide = { onToggleHideFolder(folder.id) },
-                            onMoveToPrivate = { onMoveFolderToPrivate(folder.id) }
+                            onLongPress = { contextMenuFolder = folder }
                         )
                     }
                 }
@@ -478,7 +481,8 @@ fun HomeScreen(
                 ) {
                     items(
                         items = uiState.visibleFolders,
-                        key = { it.id }
+                        key = { it.id },
+                        contentType = { "folder_row" }
                     ) { folder ->
                         val customIconConfig = if (uiState.preferences.applyFolderIconToAll) {
                             FolderIconConfig(uiState.preferences.folderIconTheme, uiState.preferences.folderIconShape)
@@ -495,18 +499,48 @@ fun HomeScreen(
                             showDate = uiState.preferences.showFolderDate,
                             showBadge = uiState.preferences.showStorageBadges,
                             onClick = { onFolderClick(folder) },
-                            onCustomizeIcon = { onCustomizeFolderIcon(folder) },
-                            onRename = { renameTargetFolder = folder },
-                            onShare = { ShareHelper.shareMultipleVideos(context, folder.videos.map { it.uriString }, folder.name) },
-                            onInfo = { infoTargetFolder = folder },
-                            onDelete = { deleteTargetFolder = folder },
-                            onToggleHide = { onToggleHideFolder(folder.id) },
-                            onMoveToPrivate = { onMoveFolderToPrivate(folder.id) }
+                            onLongPress = { contextMenuFolder = folder }
                         )
                     }
                 }
             }
         }
+    }
+
+    contextMenuFolder?.let { folder ->
+        FolderContextBottomSheet(
+            folder = folder,
+            isHidden = folder.id in uiState.preferences.hiddenFolderIds,
+            onDismiss = { contextMenuFolder = null },
+            onMoveToPrivate = {
+                contextMenuFolder = null
+                onMoveFolderToPrivate(folder.id)
+            },
+            onCustomizeIcon = {
+                contextMenuFolder = null
+                onCustomizeFolderIcon(folder)
+            },
+            onRename = {
+                contextMenuFolder = null
+                renameTargetFolder = folder
+            },
+            onInfo = {
+                contextMenuFolder = null
+                infoTargetFolder = folder
+            },
+            onShare = {
+                contextMenuFolder = null
+                ShareHelper.shareMultipleVideos(context, folder.videos.map { it.uriString }, folder.name)
+            },
+            onToggleHide = {
+                contextMenuFolder = null
+                onToggleHideFolder(folder.id)
+            },
+            onDelete = {
+                contextMenuFolder = null
+                deleteTargetFolder = folder
+            }
+        )
     }
 
     renameTargetFolder?.let { folder ->
@@ -713,9 +747,15 @@ private fun buildFolderMetadataLine(
         if (folder.videoCount == 1) stringResource(R.string.videos_count_one)
         else stringResource(R.string.videos_count_many, folder.videoCount)
     } else null
-    val sizeText = if (showSize) FormatUtils.formatFileSize(folder.totalSizeBytes) else null
-    val dateText = if (showDate && folder.latestDateSec > 0L) FormatUtils.formatShortDate(folder.latestDateSec) else null
-    return listOfNotNull(countText, sizeText, dateText).joinToString(" • ")
+    val sizeText = if (showSize) {
+        remember(folder.totalSizeBytes) { FormatUtils.formatFileSize(folder.totalSizeBytes) }
+    } else null
+    val dateText = if (showDate && folder.latestDateSec > 0L) {
+        remember(folder.latestDateSec) { FormatUtils.formatShortDate(folder.latestDateSec) }
+    } else null
+    return remember(countText, sizeText, dateText) {
+        listOfNotNull(countText, sizeText, dateText).joinToString(" • ")
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -730,16 +770,10 @@ private fun FolderListRow(
     showDate: Boolean,
     showBadge: Boolean,
     onClick: () -> Unit,
-    onCustomizeIcon: () -> Unit,
-    onRename: () -> Unit,
-    onShare: () -> Unit,
-    onInfo: () -> Unit,
-    onDelete: () -> Unit,
-    onToggleHide: () -> Unit,
-    onMoveToPrivate: () -> Unit
+    onLongPress: () -> Unit
 ) {
     val tokens = LocalNxTheme.current
-    var menuExpanded by remember { mutableStateOf(false) }
+    val haptics = LocalHapticFeedback.current
 
     val iconBoxSize = when (cardSize) {
         FolderCardSize.COMPACT -> 44.dp
@@ -774,14 +808,17 @@ private fun FolderListRow(
             .fillMaxWidth()
             .combinedClickable(
                 onClick = onClick,
-                onLongClick = { menuExpanded = true }
+                onLongClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onLongPress()
+                }
             )
             .testTag("folder_row_${folder.id}")
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, end = 4.dp, top = verticalPad, bottom = verticalPad),
+                .padding(horizontal = 14.dp, vertical = verticalPad),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (customIconConfig != null) {
@@ -863,72 +900,6 @@ private fun FolderListRow(
                     }
                 }
             }
-            Box {
-                IconButton(onClick = { menuExpanded = true }) {
-                    Icon(
-                        imageVector = Icons.Rounded.MoreHoriz,
-                        contentDescription = stringResource(R.string.action_more),
-                        tint = tokens.textTertiary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                DropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false },
-                    containerColor = tokens.glassStrongSurface
-                ) {
-                    DropdownMenuItem(
-                        leadingIcon = { Icon(Icons.Rounded.Palette, null, tint = tokens.iconTint) },
-                        text = { Text(stringResource(R.string.folder_icon_style_title), color = tokens.textPrimary) },
-                        onClick = { menuExpanded = false; onCustomizeIcon() }
-                    )
-                    DropdownMenuItem(
-                        leadingIcon = { Icon(Icons.Rounded.Edit, null, tint = tokens.iconTint) },
-                        text = { Text(stringResource(R.string.rename), color = tokens.textPrimary) },
-                        onClick = { menuExpanded = false; onRename() }
-                    )
-                    DropdownMenuItem(
-                        leadingIcon = { Icon(Icons.Rounded.Share, null, tint = tokens.iconTint) },
-                        text = { Text(stringResource(R.string.action_share), color = tokens.textPrimary) },
-                        onClick = { menuExpanded = false; onShare() }
-                    )
-                    DropdownMenuItem(
-                        leadingIcon = { Icon(Icons.Rounded.Info, null, tint = tokens.iconTint) },
-                        text = { Text(stringResource(R.string.folder_info), color = tokens.textPrimary) },
-                        onClick = { menuExpanded = false; onInfo() }
-                    )
-                    DropdownMenuItem(
-                        leadingIcon = {
-                            Icon(
-                                imageVector = if (isHidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
-                                contentDescription = null,
-                                tint = tokens.iconTint
-                            )
-                        },
-                        text = {
-                            Text(
-                                text = if (isHidden) stringResource(R.string.unhide_folder) else stringResource(R.string.hide_folder),
-                                color = tokens.textPrimary
-                            )
-                        },
-                        onClick = { menuExpanded = false; onToggleHide() }
-                    )
-                    DropdownMenuItem(
-                        leadingIcon = {
-                            Icon(Icons.Rounded.Lock, contentDescription = null, tint = tokens.iconTint)
-                        },
-                        text = { Text(stringResource(R.string.lock_in_private), color = tokens.textPrimary) },
-                        onClick = { menuExpanded = false; onMoveToPrivate() }
-                    )
-                    DropdownMenuItem(
-                        leadingIcon = {
-                            Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = DangerColor)
-                        },
-                        text = { Text(stringResource(R.string.move_to_bin), color = DangerColor) },
-                        onClick = { menuExpanded = false; onDelete() }
-                    )
-                }
-            }
         }
     }
 }
@@ -945,16 +916,10 @@ private fun FolderGridCard(
     showDate: Boolean,
     showBadge: Boolean,
     onClick: () -> Unit,
-    onCustomizeIcon: () -> Unit,
-    onRename: () -> Unit,
-    onShare: () -> Unit,
-    onInfo: () -> Unit,
-    onDelete: () -> Unit,
-    onToggleHide: () -> Unit,
-    onMoveToPrivate: () -> Unit
+    onLongPress: () -> Unit
 ) {
     val tokens = LocalNxTheme.current
-    var menuExpanded by remember { mutableStateOf(false) }
+    val haptics = LocalHapticFeedback.current
     val iconBoxSize = when (cardSize) {
         FolderCardSize.COMPACT -> 44.dp
         FolderCardSize.MEDIUM -> 54.dp
@@ -966,92 +931,39 @@ private fun FolderGridCard(
         shape = RoundedCornerShape(22.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .combinedClickable(onClick = onClick, onLongClick = { menuExpanded = true })
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onLongPress()
+                }
+            )
+            .testTag("folder_grid_card_${folder.id}")
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(if (cardSize == FolderCardSize.COMPACT) 10.dp else 14.dp),
+                .padding(if (cardSize == FolderCardSize.COMPACT) 12.dp else 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Box(modifier = Modifier.fillMaxWidth()) {
-                if (customIconConfig != null) {
-                    CustomFolderIconBadge(
-                        config = customIconConfig,
-                        boxSize = iconBoxSize,
-                        iconSize = iconBoxSize * 0.48f,
-                        cornerRadius = 15.dp,
-                        isHidden = isHidden,
-                        modifier = Modifier.align(Alignment.Center)
-                    )
-                } else {
-                    PastelFolderBox(
-                        folder = folder,
-                        isHidden = isHidden,
-                        boxSize = iconBoxSize,
-                        iconSize = iconBoxSize * 0.48f,
-                        cornerRadius = 15.dp,
-                        modifier = Modifier.align(Alignment.Center)
-                    )
-                }
-                Box(modifier = Modifier.align(Alignment.TopEnd)) {
-                    IconButton(onClick = { menuExpanded = true }) {
-                        Icon(
-                            imageVector = Icons.Rounded.MoreHoriz,
-                            contentDescription = stringResource(R.string.action_more),
-                            tint = tokens.textTertiary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    DropdownMenu(
-                        expanded = menuExpanded,
-                        onDismissRequest = { menuExpanded = false },
-                        containerColor = tokens.glassStrongSurface
-                    ) {
-                        DropdownMenuItem(
-                            leadingIcon = { Icon(Icons.Rounded.Palette, null, tint = tokens.iconTint) },
-                            text = { Text(stringResource(R.string.folder_icon_style_title), color = tokens.textPrimary) },
-                            onClick = { menuExpanded = false; onCustomizeIcon() }
-                        )
-                        DropdownMenuItem(
-                            leadingIcon = { Icon(Icons.Rounded.Edit, null, tint = tokens.iconTint) },
-                            text = { Text(stringResource(R.string.rename), color = tokens.textPrimary) },
-                            onClick = { menuExpanded = false; onRename() }
-                        )
-                        DropdownMenuItem(
-                            leadingIcon = { Icon(Icons.Rounded.Share, null, tint = tokens.iconTint) },
-                            text = { Text(stringResource(R.string.action_share), color = tokens.textPrimary) },
-                            onClick = { menuExpanded = false; onShare() }
-                        )
-                        DropdownMenuItem(
-                            leadingIcon = { Icon(Icons.Rounded.Info, null, tint = tokens.iconTint) },
-                            text = { Text(stringResource(R.string.folder_info), color = tokens.textPrimary) },
-                            onClick = { menuExpanded = false; onInfo() }
-                        )
-                        DropdownMenuItem(
-                            leadingIcon = { Icon(if (isHidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff, null, tint = tokens.iconTint) },
-                            text = {
-                                Text(
-                                    if (isHidden) stringResource(R.string.unhide_folder) else stringResource(R.string.hide_folder),
-                                    color = tokens.textPrimary
-                                )
-                            },
-                            onClick = { menuExpanded = false; onToggleHide() }
-                        )
-                        DropdownMenuItem(
-                            leadingIcon = { Icon(Icons.Rounded.Lock, null, tint = tokens.iconTint) },
-                            text = { Text(stringResource(R.string.lock_in_private), color = tokens.textPrimary) },
-                            onClick = { menuExpanded = false; onMoveToPrivate() }
-                        )
-                        DropdownMenuItem(
-                            leadingIcon = { Icon(Icons.Rounded.DeleteOutline, null, tint = DangerColor) },
-                            text = { Text(stringResource(R.string.move_to_bin), color = DangerColor) },
-                            onClick = { menuExpanded = false; onDelete() }
-                        )
-                    }
-                }
+            if (customIconConfig != null) {
+                CustomFolderIconBadge(
+                    config = customIconConfig,
+                    boxSize = iconBoxSize,
+                    iconSize = iconBoxSize * 0.48f,
+                    cornerRadius = 15.dp,
+                    isHidden = isHidden
+                )
+            } else {
+                PastelFolderBox(
+                    folder = folder,
+                    isHidden = isHidden,
+                    boxSize = iconBoxSize,
+                    iconSize = iconBoxSize * 0.48f,
+                    cornerRadius = 15.dp
+                )
             }
-            Spacer(Modifier.height(if (cardSize == FolderCardSize.COMPACT) 6.dp else 10.dp))
+            Spacer(Modifier.height(if (cardSize == FolderCardSize.COMPACT) 8.dp else 10.dp))
             Text(
                 text = folder.name,
                 style = if (cardSize == FolderCardSize.LARGE) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
@@ -1077,6 +989,174 @@ private fun FolderGridCard(
                 StorageBadge(storageType = folder.storageType)
             }
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FolderContextBottomSheet(
+    folder: VideoFolder,
+    isHidden: Boolean,
+    onDismiss: () -> Unit,
+    onMoveToPrivate: () -> Unit,
+    onCustomizeIcon: () -> Unit,
+    onRename: () -> Unit,
+    onInfo: () -> Unit,
+    onShare: () -> Unit,
+    onToggleHide: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val tokens = LocalNxTheme.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = tokens.glassStrongSurface,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                PastelFolderBox(
+                    folder = folder,
+                    isHidden = isHidden,
+                    boxSize = 44.dp,
+                    iconSize = 22.dp,
+                    cornerRadius = 13.dp
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = folder.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = tokens.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = buildFolderMetadataLine(
+                            folder = folder,
+                            showCount = true,
+                            showSize = true,
+                            showDate = true
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            HorizontalDivider(color = tokens.glassBorder.copy(alpha = 0.6f))
+            Spacer(Modifier.height(8.dp))
+
+            ContextSheetActionRow(
+                icon = Icons.Rounded.Lock,
+                label = stringResource(R.string.lock_in_private),
+                tint = tokens.accent,
+                onClick = onMoveToPrivate,
+                modifier = Modifier.testTag("folder_sheet_private")
+            )
+            ContextSheetActionRow(
+                icon = Icons.Rounded.Palette,
+                label = stringResource(R.string.folder_icon_style_title),
+                tint = tokens.iconTint,
+                onClick = onCustomizeIcon,
+                modifier = Modifier.testTag("folder_sheet_customize")
+            )
+            ContextSheetActionRow(
+                icon = Icons.Rounded.Edit,
+                label = stringResource(R.string.rename),
+                tint = tokens.iconTint,
+                onClick = onRename,
+                modifier = Modifier.testTag("folder_sheet_rename")
+            )
+            ContextSheetActionRow(
+                icon = Icons.Rounded.Info,
+                label = stringResource(R.string.folder_properties_info),
+                tint = tokens.iconTint,
+                onClick = onInfo,
+                modifier = Modifier.testTag("folder_sheet_info")
+            )
+            ContextSheetActionRow(
+                icon = Icons.Rounded.Share,
+                label = stringResource(R.string.action_share),
+                tint = tokens.iconTint,
+                onClick = onShare,
+                modifier = Modifier.testTag("folder_sheet_share")
+            )
+            ContextSheetActionRow(
+                icon = if (isHidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                label = if (isHidden) stringResource(R.string.unhide_folder) else stringResource(R.string.hide_folder),
+                tint = tokens.iconTint,
+                onClick = onToggleHide,
+                modifier = Modifier.testTag("folder_sheet_hide")
+            )
+            Spacer(Modifier.height(4.dp))
+            HorizontalDivider(color = tokens.glassBorder.copy(alpha = 0.5f))
+            Spacer(Modifier.height(4.dp))
+            ContextSheetActionRow(
+                icon = Icons.Rounded.DeleteOutline,
+                label = stringResource(R.string.move_to_bin),
+                tint = DangerColor,
+                labelColor = DangerColor,
+                onClick = onDelete,
+                modifier = Modifier.testTag("folder_sheet_delete")
+            )
+        }
+    }
+}
+
+@Composable
+private fun ContextSheetActionRow(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    labelColor: Color? = null
+) {
+    val tokens = LocalNxTheme.current
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(tint.copy(alpha = 0.12f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(19.dp)
+            )
+        }
+        Spacer(Modifier.width(14.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.Medium,
+            color = labelColor ?: tokens.textPrimary
+        )
     }
 }
 

@@ -45,4 +45,86 @@ object ShareHelper {
                 runCatching { context.startActivity(wifiFallbackIntent) }
             }
     }
+
+    fun installApk(context: Context, localFilePath: String?, fallbackUriString: String?): Boolean {
+        return runCatching {
+            val uri = when {
+                !localFilePath.isNullOrBlank() && java.io.File(localFilePath).exists() -> {
+                    androidx.core.content.FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        java.io.File(localFilePath)
+                    )
+                }
+                !fallbackUriString.isNullOrBlank() -> {
+                    val parsed = Uri.parse(fallbackUriString)
+                    if (parsed.scheme == "file" && parsed.path != null) {
+                        val f = java.io.File(parsed.path!!)
+                        if (f.exists()) {
+                            androidx.core.content.FileProvider.getUriForFile(
+                                context,
+                                "${context.packageName}.fileprovider",
+                                f
+                            )
+                        } else parsed
+                    } else parsed
+                }
+                else -> return false
+            }
+
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O &&
+                !context.packageManager.canRequestPackageInstalls()
+            ) {
+                val permIntent = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${context.packageName}")
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(permIntent)
+                return true
+            }
+
+            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(installIntent)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun openReceivedFile(context: Context, localFilePath: String?, fallbackUriString: String?, mimeType: String): Boolean {
+        return runCatching {
+            val uri = when {
+                !localFilePath.isNullOrBlank() && java.io.File(localFilePath).exists() -> {
+                    androidx.core.content.FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        java.io.File(localFilePath)
+                    )
+                }
+                !fallbackUriString.isNullOrBlank() -> {
+                    val parsed = Uri.parse(fallbackUriString)
+                    if (parsed.scheme == "file" && parsed.path != null) {
+                        val f = java.io.File(parsed.path!!)
+                        if (f.exists()) {
+                            androidx.core.content.FileProvider.getUriForFile(
+                                context,
+                                "${context.packageName}.fileprovider",
+                                f
+                            )
+                        } else parsed
+                    } else parsed
+                }
+                else -> return false
+            }
+            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, mimeType.ifBlank { "*/*" })
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(Intent.createChooser(viewIntent, "Open with").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            true
+        }.getOrDefault(false)
+    }
 }

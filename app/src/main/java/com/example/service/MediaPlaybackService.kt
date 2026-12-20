@@ -21,19 +21,21 @@ class MediaPlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
-        val player = getOrCreatePlayer(this)
-        val sessionActivityIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        runCatching {
+            val player = getOrCreatePlayer(this)
+            val sessionActivityIntent = Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val pendingIntent = PendingIntent.getActivity(
+                this,
+                0,
+                sessionActivityIntent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            mediaSession = MediaSession.Builder(this, player)
+                .setSessionActivity(pendingIntent)
+                .build()
         }
-        val pendingIntent = PendingIntent.getActivity(
-            this,
-            0,
-            sessionActivityIntent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-        mediaSession = MediaSession.Builder(this, player)
-            .setSessionActivity(pendingIntent)
-            .build()
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
@@ -49,7 +51,7 @@ class MediaPlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         mediaSession?.run {
-            release()
+            runCatching { release() }
             mediaSession = null
         }
         super.onDestroy()
@@ -94,8 +96,10 @@ class MediaPlaybackService : MediaSessionService() {
                     .build()
                     .also { player ->
                         sharedPlayer = player
-                        if (player.audioSessionId != 0) {
-                            audioEffectsManager.attachToSession(player.audioSessionId)
+                        runCatching {
+                            if (player.audioSessionId != 0) {
+                                audioEffectsManager.attachToSession(player.audioSessionId)
+                            }
                         }
                     }
             }
@@ -105,8 +109,8 @@ class MediaPlaybackService : MediaSessionService() {
 
         fun releaseSharedPlayer() {
             synchronized(this) {
-                audioEffectsManager.release()
-                sharedPlayer?.release()
+                runCatching { audioEffectsManager.release() }
+                runCatching { sharedPlayer?.release() }
                 sharedPlayer = null
             }
         }

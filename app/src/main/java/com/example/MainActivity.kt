@@ -52,8 +52,8 @@ import com.example.ui.screens.AppThemeSheet
 import com.example.ui.screens.CleanerSheet
 import com.example.ui.screens.CloudDriveSheet
 import com.example.ui.screens.CustomizePlayerSheet
-import com.example.ui.screens.FileTransferSheet
 import com.example.ui.screens.FolderIconStyleSheet
+import com.example.ui.screens.TransferHubScreen
 import com.example.ui.screens.FolderVideosScreen
 import com.example.ui.screens.GeneralSettingsSheet
 import com.example.ui.screens.HomeScreen
@@ -91,7 +91,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        handleViewIntent(intent)
+        requestMaxDisplayRefreshRate()
+        runCatching { handleViewIntent(intent) }
 
         setContent {
             val mainState by mainViewModel.uiState.collectAsStateWithLifecycle()
@@ -147,12 +148,44 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        handleViewIntent(intent)
+        runCatching { handleViewIntent(intent) }
     }
 
     private fun handleViewIntent(intent: Intent?) {
         if (intent?.action == Intent.ACTION_VIEW) {
             intent.data?.let { incomingVideoUri.value = it }
+        }
+    }
+
+    /**
+     * Requests the highest display refresh rate mode (e.g. 120Hz/144Hz/170Hz+)
+     * supported by the panel at its current physical resolution.
+     */
+    private fun requestMaxDisplayRefreshRate() {
+        runCatching {
+            val activeDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                display
+            } else {
+                @Suppress("DEPRECATION")
+                windowManager.defaultDisplay
+            } ?: return@runCatching
+
+            val currentMode = activeDisplay.mode
+            val supportedModes = activeDisplay.supportedModes
+            if (supportedModes.isNullOrEmpty()) return@runCatching
+
+            val sameResolutionModes = supportedModes.filter { mode ->
+                mode.physicalWidth == currentMode.physicalWidth &&
+                    mode.physicalHeight == currentMode.physicalHeight
+            }
+            val bestMode = (sameResolutionModes.ifEmpty { supportedModes.toList() })
+                .maxByOrNull { it.refreshRate } ?: return@runCatching
+
+            if (bestMode.modeId != currentMode.modeId) {
+                val attrs = window.attributes
+                attrs.preferredDisplayModeId = bestMode.modeId
+                window.attributes = attrs
+            }
         }
     }
 }
@@ -271,18 +304,17 @@ private fun NxPlayerApp(
         }
     }
 
-    // Check current video & audio permissions on startup
+    // Check current video & audio permissions on startup without blocking frame 1
     LaunchedEffect(Unit) {
-        val videoGranted = ContextCompat.checkSelfPermission(
-            context,
-            videoPermission
-        ) == PackageManager.PERMISSION_GRANTED
+        val videoGranted = runCatching {
+            ContextCompat.checkSelfPermission(context, videoPermission) == PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
         mainViewModel.onPermissionUpdated(videoGranted)
-        val audioGranted = ContextCompat.checkSelfPermission(
-            context,
-            audioPermission
-        ) == PackageManager.PERMISSION_GRANTED
+        val audioGranted = runCatching {
+            ContextCompat.checkSelfPermission(context, audioPermission) == PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
         musicViewModel.onPermissionUpdated(audioGranted)
+        playerViewModel.preWarmPlaybackEngine()
     }
 
     fun playVideoQueue(queue: List<VideoItem>, startUri: String, audioOnly: Boolean, fromPrivate: Boolean = false) {
@@ -326,12 +358,13 @@ private fun NxPlayerApp(
 
     val isMainTab = destination is AppDestination.Home ||
         destination is AppDestination.MusicPlayer ||
+        destination is AppDestination.Transfer ||
         destination is AppDestination.Settings
     val hasAnyMini = musicState.isMusicSessionActive || playerState.hasActiveSession
     val bottomPadding = if (hasAnyMini) 186 else 120
 
     val activeTab = when {
-        showFileTransferSheet -> MainNavTab.TRANSFER
+        destination is AppDestination.Transfer || showFileTransferSheet -> MainNavTab.TRANSFER
         destination is AppDestination.MusicPlayer -> MainNavTab.MUSIC
         destination is AppDestination.Settings -> MainNavTab.SETTINGS
         else -> MainNavTab.FOLDERS
@@ -363,7 +396,7 @@ private fun NxPlayerApp(
                         onToggleHideFolder = { mainViewModel.toggleHiddenFolder(it) },
                         onMoveFolderToPrivate = { folderId ->
                             mainViewModel.togglePrivateFolder(folderId)
-                            showMessage(resources.getString(R.string.lock_in_private))
+                            showMessage(resources.getString(R.string.moved_to_private))
                         },
                         onRenameFolder = { folderId, newName ->
                             mainViewModel.renameFolder(folderId, newName)
@@ -378,7 +411,7 @@ private fun NxPlayerApp(
                             showFolderIconSheet = true
                         },
                         onOpenMusic = { destination = AppDestination.MusicPlayer },
-                        onOpenFileTransfer = { showFileTransferSheet = true },
+                        onOpenFileTransfer = { destination = AppDestination.Transfer },
                         onOpenStatusSaver = { showStatusSaverSheet = true },
                         onOpenPlaylists = {
                             toolReturnDestination = AppDestination.Home
@@ -417,7 +450,7 @@ private fun NxPlayerApp(
                             },
                             onTogglePrivateVideo = { uri ->
                                 mainViewModel.togglePrivateVideo(uri)
-                                showMessage(resources.getString(R.string.lock_in_private))
+                                showMessage(resources.getString(R.string.moved_to_private))
                             },
                             onCreatePlaylist = mainViewModel::createPlaylist,
                             onRenameVideo = { uri, newTitle ->
@@ -435,7 +468,7 @@ private fun NxPlayerApp(
                 is AppDestination.Settings -> {
                     SettingsScreen(
                         preferences = mainState.preferences,
-                        onOpenFileTransfer = { showFileTransferSheet = true },
+                        onOpenFileTransfer = { destination = AppDestination.Transfer },
                         onOpenPrivateFolder = {
                             toolReturnDestination = AppDestination.Settings
                             destination = AppDestination.PrivateFolder
@@ -513,6 +546,8 @@ private fun NxPlayerApp(
                         isUnlocked = mainState.isPrivateUnlocked,
                         privateFolders = mainState.privateFolders,
                         privateVideos = mainState.privateVideos,
+                        availableFolders = mainState.publicFolders,
+                        availableVideos = mainState.publicVideos,
                         showThumbnails = mainState.preferences.showVideoThumbnails,
                         resumePositions = mainState.preferences.resumePositions,
                         onBack = {
@@ -521,12 +556,15 @@ private fun NxPlayerApp(
                         },
                         onSetPin = mainViewModel::setPrivatePin,
                         onVerifyPin = mainViewModel::unlockPrivateWithPin,
+                        onBiometricUnlock = mainViewModel::unlockPrivateWithBiometric,
                         onClearPin = mainViewModel::clearPrivatePin,
                         onUnlockVideo = mainViewModel::togglePrivateVideo,
                         onUnlockFolder = mainViewModel::togglePrivateFolder,
+                        onLockItems = mainViewModel::lockPrivateItems,
                         onPlayVideo = { video, queue, audioOnly ->
                             playVideoQueue(queue, video.uriString, audioOnly, fromPrivate = true)
-                        }
+                        },
+                        onShowMessage = ::showMessage
                     )
                 }
 
@@ -554,6 +592,27 @@ private fun NxPlayerApp(
                         bottomPaddingDp = bottomPadding
                     )
                 }
+
+                is AppDestination.Transfer -> {
+                    TransferHubScreen(
+                        videos = mainState.publicVideos,
+                        audioTracks = musicState.allTracks,
+                        onBack = { destination = AppDestination.Home },
+                        onPlayMedia = { uriStr, isAudio ->
+                            if (isAudio) {
+                                musicViewModel.pickAndPlayAudioUri(Uri.parse(uriStr))
+                                destination = AppDestination.MusicPlayer
+                            } else {
+                                scope.launch {
+                                    val item = mainViewModel.resolvePickedUri(Uri.parse(uriStr))
+                                    playVideoQueue(listOf(item), item.uriString, audioOnly = false)
+                                }
+                            }
+                        },
+                        onShowMessage = ::showMessage,
+                        bottomPaddingDp = bottomPadding
+                    )
+                }
             }
         }
 
@@ -570,7 +629,8 @@ private fun NxPlayerApp(
                     destination = AppDestination.MusicPlayer
                 },
                 onSelectTransfer = {
-                    showFileTransferSheet = true
+                    showFileTransferSheet = false
+                    destination = AppDestination.Transfer
                 },
                 onSelectSettings = {
                     showFileTransferSheet = false
@@ -653,20 +713,12 @@ private fun NxPlayerApp(
         )
     }
 
-    // File Transfer Sheet (NX-to-NX high-speed NIO engine + folder selection + live speedometer)
-    if (showFileTransferSheet) {
-        FileTransferSheet(
-            videos = mainState.publicVideos,
-            folders = mainState.allFolders,
-            onPlayCompletedUri = { uriStr ->
-                scope.launch {
-                    val item = mainViewModel.resolvePickedUri(Uri.parse(uriStr))
-                    playVideoQueue(listOf(item), item.uriString, audioOnly = false)
-                }
-            },
-            onShowMessage = ::showMessage,
-            onDismiss = { showFileTransferSheet = false }
-        )
+    // Redirect legacy sheet flag directly to full-screen TransferHubScreen
+    LaunchedEffect(showFileTransferSheet) {
+        if (showFileTransferSheet) {
+            showFileTransferSheet = false
+            destination = AppDestination.Transfer
+        }
     }
 
     // App Theme Sheet (Crystal Light Glass + 6 presets + Accent colors)
